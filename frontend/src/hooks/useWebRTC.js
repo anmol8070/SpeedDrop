@@ -35,6 +35,24 @@ function hasTurnServer(ice) {
 const DIRECT_FAILURE = 'Peer connection failed. The browsers could not reach each other directly, and this server has no TURN relay. You can retry on the same network.'
 const RELAY_FAILURE = 'Peer connection failed. A direct path was unavailable and the TURN relay did not connect. You can retry.'
 
+function waitForIceGathering(pc, timeoutMs = 2000) {
+  if (!pc || pc.signalingState === 'closed' || pc.iceGatheringState === 'complete') {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      pc.removeEventListener('icegatheringstatechange', onChange)
+      resolve()
+    }
+    const onChange = () => {
+      if (pc.iceGatheringState === 'complete' || pc.signalingState === 'closed') finish()
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    pc.addEventListener('icegatheringstatechange', onChange)
+  })
+}
+
 function loadIceConfig(otp, token) {
   const key = `${otp}:${token}`
   let entry = iceConfigCache.get(key)
@@ -194,21 +212,76 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
       }
     }
 
+    let usedRetry = false
+    let retrying = false
+
+    const showFailure = () => {
+      setRtcState('failed')
+      setDataChannelState((current) => (current === 'open' ? 'open' : 'closed'))
+      setRtcError(
+        iceErrorRef.current
+          || (turnReadyRef.current ? RELAY_FAILURE : DIRECT_FAILURE)
+      )
+    }
+
+    const restartSender = async () => {
+      const pc = pcRef.current
+      if (!pc || role !== 'sender' || pc.signalingState === 'closed') {
+        showFailure()
+        return
+      }
+      try {
+        if (pc.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({ type: 'rollback' })
+        }
+        const nextOffer = await pc.createOffer({ iceRestart: true })
+        if (disposed || pcRef.current !== pc) return
+        await pc.setLocalDescription(nextOffer)
+        await waitForIceGathering(pc)
+        if (disposed || pcRef.current !== pc) return
+        const plain = toPlainSdp(pc.localDescription)
+        if (!plain) {
+          showFailure()
+          return
+        }
+        socket.emit('webrtc:offer', { otp, token, slot, sdp: plain })
+        setRtcError('')
+        setRtcState('connecting')
+        setTimeout(() => {
+          if (disposed || pcRef.current !== pc) return
+          if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
+            showFailure()
+          }
+        }, 800)
+      } catch {
+        if (!disposed) showFailure()
+      }
+    }
+
     const syncConnectionState = () => {
       const pc = pcRef.current
       if (disposed || !pc) return
-      const state = pc.connectionState || pc.iceConnectionState
+      const iceState = pc.iceConnectionState
+      const state = iceState === 'failed' || pc.connectionState === 'failed'
+        ? 'failed'
+        : (pc.connectionState || iceState)
       if (state === 'connected' || state === 'completed') {
         setRtcError('')
         setRtcState('connected')
         readConnectionPath()
       } else if (state === 'failed') {
-        setRtcState('failed')
-        setDataChannelState('closed')
-        setRtcError(
-          iceErrorRef.current
-            || (turnReadyRef.current ? RELAY_FAILURE : DIRECT_FAILURE)
-        )
+        if (role === 'sender' && !usedRetry && !retrying) {
+          usedRetry = true
+          retrying = true
+          setRtcError('')
+          setRtcState('connecting')
+          restartSender().finally(() => {
+            retrying = false
+          })
+          return
+        }
+        if (retrying) return
+        showFailure()
       } else if (state === 'disconnected') {
         setRtcState('disconnected')
       } else if (state === 'closed') {
@@ -235,10 +308,19 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
       const pc = pcRef.current
       if (role !== 'receiver' || disposed || !sdp || !pc) return
       try {
+        if (pc.signalingState !== 'stable') {
+          try {
+            await pc.setLocalDescription({ type: 'rollback' })
+          } catch {
+            // The next description can still replace a failed negotiation.
+          }
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(sdp))
         await flushPendingCandidates()
         const created = await pc.createAnswer()
         await pc.setLocalDescription(created)
+        await waitForIceGathering(pc)
+        if (disposed || pcRef.current !== pc) return
         const answer = toPlainSdp(pc.localDescription)
         if (!answer) return
         socket.emit('webrtc:answer', {
@@ -355,6 +437,7 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
         attachDataChannel(channel)
         pc.createOffer()
           .then((offer) => pc.setLocalDescription(offer))
+          .then(() => waitForIceGathering(pc))
           .then(() => {
             if (!disposed && pcRef.current === pc) {
               const offer = toPlainSdp(pc.localDescription)
