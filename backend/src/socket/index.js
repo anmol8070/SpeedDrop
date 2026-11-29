@@ -24,8 +24,58 @@ function isValidCandidate(candidate) {
     Boolean(candidate) &&
     typeof candidate === 'object' &&
     typeof candidate.candidate === 'string' &&
+    candidate.candidate.length > 0 &&
     candidate.candidate.length <= 2048
   );
+}
+
+const MAX_QUEUED_SIGNALS = 64;
+
+function signalState(session) {
+  if (!session.signalRelay) {
+    session.signalRelay = {
+      ready: { sender: false, receiver: false },
+      queue: { sender: [], receiver: [] },
+    };
+  }
+  return session.signalRelay;
+}
+
+function peerRole(role) {
+  return role === 'sender' ? 'receiver' : 'sender';
+}
+
+function enqueueSignal(session, targetRole, event, payload) {
+  const queue = signalState(session).queue[targetRole];
+  queue.push({ event, payload });
+  if (queue.length > MAX_QUEUED_SIGNALS) queue.shift();
+}
+
+function flushSignals(socket, session, role) {
+  const state = signalState(session);
+  state.ready[role] = true;
+  const queued = state.queue[role].splice(0);
+  for (const item of queued) {
+    socket.emit(item.event, item.payload);
+  }
+}
+
+function clearSignalReady(session, role) {
+  if (!session?.signalRelay) return;
+  session.signalRelay.ready[role] = false;
+  session.signalRelay.queue[role] = [];
+}
+
+// Deliver now when the other browser has attached its signaling listeners.
+// Otherwise hold the signal: host candidates are generated before the peer joins.
+function relaySignal(io, auth, event, payload) {
+  const targetRole = peerRole(auth.role);
+  const state = signalState(auth.session);
+  if (state.ready[targetRole] && auth.peerSocketId) {
+    io.to(auth.peerSocketId).emit(event, payload);
+    return;
+  }
+  enqueueSignal(auth.session, targetRole, event, payload);
 }
 
 export function registerSocketHandlers(io, store = defaultStore) {
@@ -116,31 +166,37 @@ export function registerSocketHandlers(io, store = defaultStore) {
     });
 
     // ─── WebRTC Signaling (restricted to authorized, approved peers) ─────────
+    socket.on('webrtc:ready', ({ otp, token } = {}) => {
+      const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
+      if (!auth) return;
+      flushSignals(socket, auth.session, auth.role);
+    });
+
     socket.on('webrtc:offer', ({ otp, token, sdp } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
-      if (!auth || auth.role !== 'sender' || !auth.peerSocketId || !isValidSdp(sdp) || sdp.type !== 'offer') {
+      if (!auth || auth.role !== 'sender' || !isValidSdp(sdp) || sdp.type !== 'offer') {
         socket.emit('webrtc:error', { error: 'Unauthorized or invalid WebRTC offer.' });
         return;
       }
-      io.to(auth.peerSocketId).emit('webrtc:offer', { sdp });
+      relaySignal(io, auth, 'webrtc:offer', { sdp });
     });
 
     socket.on('webrtc:answer', ({ otp, token, sdp } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
-      if (!auth || auth.role !== 'receiver' || !auth.peerSocketId || !isValidSdp(sdp) || sdp.type !== 'answer') {
+      if (!auth || auth.role !== 'receiver' || !isValidSdp(sdp) || sdp.type !== 'answer') {
         socket.emit('webrtc:error', { error: 'Unauthorized or invalid WebRTC answer.' });
         return;
       }
-      io.to(auth.peerSocketId).emit('webrtc:answer', { sdp });
+      relaySignal(io, auth, 'webrtc:answer', { sdp });
     });
 
     socket.on('webrtc:ice-candidate', ({ otp, token, candidate } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
-      if (!auth || !auth.peerSocketId || !isValidCandidate(candidate)) {
+      if (!auth || !isValidCandidate(candidate)) {
         socket.emit('webrtc:error', { error: 'Unauthorized or invalid ICE candidate.' });
         return;
       }
-      io.to(auth.peerSocketId).emit('webrtc:ice-candidate', { candidate });
+      relaySignal(io, auth, 'webrtc:ice-candidate', { candidate });
     });
 
     socket.on('disconnect', (reason) => {
@@ -149,6 +205,7 @@ export function registerSocketHandlers(io, store = defaultStore) {
       }
       const affected = store.handleSocketDisconnect(socket.id);
       if (!affected) return;
+      clearSignalReady(affected.session, affected.role);
 
       const { role, session } = affected;
       if (role === 'receiver' && session.senderSocketId) {

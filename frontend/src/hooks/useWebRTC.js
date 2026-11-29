@@ -2,6 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiUrl } from '../utils/config.js'
 import { buildRtcConfiguration, classifyIceReports } from '../utils/iceConfig.js'
 
+function toPlainSdp(description) {
+  if (!description) return null
+  const json = typeof description.toJSON === 'function' ? description.toJSON() : description
+  if (typeof json?.sdp !== 'string' || !json.type) return null
+  return { type: json.type, sdp: json.sdp }
+}
+
+function toPlainCandidate(candidate) {
+  if (!candidate) return null
+  const json = typeof candidate.toJSON === 'function' ? candidate.toJSON() : candidate
+  if (typeof json?.candidate !== 'string' || json.candidate.length === 0) return null
+  return {
+    candidate: json.candidate,
+    sdpMid: json.sdpMid ?? null,
+    sdpMLineIndex: json.sdpMLineIndex ?? null,
+    usernameFragment: json.usernameFragment ?? null,
+  }
+}
+
 /**
  * Manage a WebRTC RTCPeerConnection + DataChannel over an authorized Socket.IO session.
  * ICE servers come from the backend. Direct candidates stay preferred; TURN is
@@ -165,12 +184,14 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(sdp))
         await flushPendingCandidates()
-        const answer = await pc.createAnswer()
-        await pc.setLocalDescription(answer)
+        const created = await pc.createAnswer()
+        await pc.setLocalDescription(created)
+        const answer = toPlainSdp(pc.localDescription)
+        if (!answer) return
         socket.emit('webrtc:answer', {
           otp,
           token,
-          sdp: pc.localDescription,
+          sdp: answer,
         })
       } catch (err) {
         if (!disposed) {
@@ -209,10 +230,11 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
     }
 
     const handleWebRtcError = ({ error }) => {
-      if (!disposed && error) {
-        setRtcError(error)
-        setRtcState('failed')
-      }
+      if (disposed || !error) return
+      // One rejected candidate must not abort a DataChannel that is still opening.
+      if (error.includes('ICE candidate')) return
+      setRtcError(error)
+      setRtcState('failed')
     }
 
     const queueUntilPeer = (name, payload) => {
@@ -241,6 +263,12 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
     socket.on('webrtc:ice-candidate', onCandidate)
     socket.on('webrtc:error', handleWebRtcError)
 
+    const announceReady = () => {
+      if (!disposed) socket.emit('webrtc:ready', { otp, token })
+    }
+    socket.on('connect', announceReady)
+    if (socket.connected) announceReady()
+
     const startPeer = (ice) => {
       if (disposed) return
       const pc = new RTCPeerConnection(buildRtcConfiguration(ice))
@@ -260,13 +288,10 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
         setRtcError(message)
       })
       pc.onicecandidate = (event) => {
-        if (event.candidate && !disposed) {
-          socket.emit('webrtc:ice-candidate', {
-            otp,
-            token,
-            candidate: event.candidate,
-          })
-        }
+        if (disposed) return
+        const candidate = toPlainCandidate(event.candidate)
+        if (!candidate) return
+        socket.emit('webrtc:ice-candidate', { otp, token, candidate })
       }
 
       if (role === 'sender') {
@@ -276,11 +301,9 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
           .then((offer) => pc.setLocalDescription(offer))
           .then(() => {
             if (!disposed && pcRef.current === pc) {
-              socket.emit('webrtc:offer', {
-                otp,
-                token,
-                sdp: pc.localDescription,
-              })
+              const offer = toPlainSdp(pc.localDescription)
+              if (!offer) return
+              socket.emit('webrtc:offer', { otp, token, sdp: offer })
             }
           })
           .catch((err) => {
@@ -334,6 +357,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
 
     return () => {
       disposed = true
+      socket.off('connect', announceReady)
       socket.off('webrtc:offer', onOffer)
       socket.off('webrtc:answer', onAnswer)
       socket.off('webrtc:ice-candidate', onCandidate)
