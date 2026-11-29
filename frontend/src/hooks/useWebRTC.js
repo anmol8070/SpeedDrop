@@ -21,6 +21,37 @@ function toPlainCandidate(candidate) {
   }
 }
 
+const iceConfigCache = new Map()
+
+function loadIceConfig(otp, token) {
+  const key = `${otp}:${token}`
+  let entry = iceConfigCache.get(key)
+  if (entry) return entry
+
+  entry = { value: undefined, promise: null }
+  entry.promise = fetch(apiUrl('/api/session/ice'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ otp, token }),
+  })
+    .then(async (response) => {
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.success) {
+        const error = new Error(data?.error || 'Could not load ICE configuration.')
+        error.status = response.status
+        throw error
+      }
+      entry.value = data.ice
+      return data.ice
+    })
+    .catch((err) => {
+      iceConfigCache.delete(key)
+      throw err
+    })
+  iceConfigCache.set(key, entry)
+  return entry
+}
+
 /**
  * Manage a WebRTC RTCPeerConnection + DataChannel over an authorized Socket.IO session.
  * ICE servers come from the backend. Direct candidates stay preferred; TURN is
@@ -79,6 +110,14 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
     cleanup()
     setAttempt((n) => n + 1)
   }, [cleanup])
+
+  // Ask Render for ICE servers as soon as the session exists, while the
+  // other person is still reading the code. Approval then does not wait on it.
+  useEffect(() => {
+    if (!otp || !token) return undefined
+    loadIceConfig(otp, token).promise.catch(() => {})
+    return undefined
+  }, [otp, token])
 
   useEffect(() => {
     if (!enabled || !socket || !otp || !token) {
@@ -328,32 +367,27 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
       }
     }
 
-    fetch(apiUrl('/api/session/ice'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ otp, token }),
-    })
-      .then(async (response) => {
-        const data = await response.json().catch(() => null)
-        if (!response.ok || !data?.success) {
-          const error = new Error(data?.error || 'Could not load ICE configuration.')
-          error.status = response.status
-          throw error
-        }
-        return data.ice
-      })
-      .then((ice) => {
-        if (!disposed) startPeer(ice)
-      })
-      .catch((err) => {
+    const iceEntry = loadIceConfig(otp, token)
+    // Host and STUN candidates can connect immediately. A Render round trip
+    // is only needed when TURN credentials were not already cached.
+    startPeer(iceEntry.value ?? null)
+    if (!iceEntry.value) {
+      iceEntry.promise.then((ice) => {
         if (disposed) return
-        setRtcState('failed')
-        setRtcError(
-          err?.status === 401
-            ? 'ICE credentials were rejected for this session.'
-            : (err?.message || 'Could not load ICE configuration.')
-        )
+        const pc = pcRef.current
+        if (!pc || pc.signalingState === 'closed') return
+        const iceState = pc.iceConnectionState
+        if (iceState === 'connected' || iceState === 'completed') return
+        if (pc.localDescription || pc.remoteDescription) return
+        try {
+          pc.setConfiguration(buildRtcConfiguration(ice))
+        } catch {
+          // The direct attempt is already underway.
+        }
+      }).catch(() => {
+        // Default STUN is already in use.
       })
+    }
 
     return () => {
       disposed = true
