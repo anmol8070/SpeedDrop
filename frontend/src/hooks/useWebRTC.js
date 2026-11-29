@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiUrl } from '../utils/config.js'
+import { buildRtcConfiguration, classifyIceReports } from '../utils/iceConfig.js'
+
+/**
+ * Manage a WebRTC RTCPeerConnection + DataChannel over an authorized Socket.IO session.
+ * ICE servers come from the backend. Direct candidates stay preferred; TURN is
+ * only selected when a direct path is unavailable.
+ */
+export function useWebRTC({ role, socket, otp, token, enabled }) {
+  const [rtcState, setRtcState] = useState('idle') // 'idle' | 'connecting' | 'connected' | 'disconnected' | 'failed'
+  const [connectionPath, setConnectionPath] = useState('checking') // 'checking' | 'direct' | 'relay'
+  const [dataChannelState, setDataChannelState] = useState('closed') // 'closed' | 'connecting' | 'open'
+  const [dataChannel, setDataChannel] = useState(null)
+  const [rtcError, setRtcError] = useState('')
+
+  const pcRef = useRef(null)
+  const dcRef = useRef(null)
+  const pendingCandidatesRef = useRef([])
+  const iceErrorRef = useRef('')
+  const [attempt, setAttempt] = useState(0)
+
+  const cleanup = useCallback(() => {
+    pendingCandidatesRef.current = []
+
+    if (dcRef.current) {
+      dcRef.current.onopen = null
+      dcRef.current.onclose = null
+      dcRef.current.onerror = null
+      dcRef.current.onmessage = null
+      try {
+        dcRef.current.close()
+      } catch {
+        // ignore close errors
+      }
+      dcRef.current = null
+    }
+
+    if (pcRef.current) {
+      pcRef.current.onicecandidate = null
+      pcRef.current.onconnectionstatechange = null
+      pcRef.current.oniceconnectionstatechange = null
+      pcRef.current.ondatachannel = null
+      try {
+        pcRef.current.close()
+      } catch {
+        // ignore close errors
+      }
+      pcRef.current = null
+    }
+
+    setDataChannel(null)
+    setDataChannelState('closed')
+    setConnectionPath('checking')
+    setRtcState('idle')
+  }, [])
+
+  const reconnect = useCallback(() => {
+    setRtcError('')
+    cleanup()
+    setAttempt((n) => n + 1)
+  }, [cleanup])
+
+  useEffect(() => {
+    if (!enabled || !socket || !otp || !token) {
+      cleanup()
+      return undefined
+    }
+
+    let disposed = false
+    const queuedSignals = []
+    iceErrorRef.current = ''
+    setRtcError('')
+    setConnectionPath('checking')
+    setRtcState('connecting')
+    setDataChannelState('connecting')
+
+    const readConnectionPath = async (tries = 0) => {
+      const peer = pcRef.current
+      if (!peer || disposed) return
+      try {
+        const stats = await peer.getStats()
+        const reports = []
+        stats.forEach((report) => reports.push(report))
+        const path = classifyIceReports(reports)
+        if (disposed) return
+        if (path !== 'unknown') {
+          setConnectionPath(path)
+          return
+        }
+      } catch {
+        // A later stats read can still classify the selected pair.
+      }
+      if (!disposed && tries < 4) {
+        setTimeout(() => readConnectionPath(tries + 1), 400)
+      }
+    }
+
+    const attachDataChannel = (channel) => {
+      dcRef.current = channel
+      channel.binaryType = 'arraybuffer'
+      setDataChannel(channel)
+      setDataChannelState(channel.readyState === 'open' ? 'open' : 'connecting')
+
+      channel.onopen = () => {
+        if (!disposed) {
+          setDataChannelState('open')
+          setRtcState('connected')
+          readConnectionPath()
+        }
+      }
+
+      channel.onclose = () => {
+        if (!disposed) {
+          setDataChannelState('closed')
+        }
+      }
+
+      channel.onerror = () => {
+        if (!disposed) {
+          setRtcError('WebRTC DataChannel encountered an error.')
+        }
+      }
+    }
+
+    const syncConnectionState = () => {
+      const pc = pcRef.current
+      if (disposed || !pc) return
+      const state = pc.connectionState || pc.iceConnectionState
+      if (state === 'connected' || state === 'completed') {
+        setRtcError('')
+        setRtcState('connected')
+        readConnectionPath()
+      } else if (state === 'failed') {
+        setRtcState('failed')
+        setRtcError(
+          iceErrorRef.current
+            || 'Peer connection failed. A direct path was unavailable and the TURN relay did not connect. You can retry.'
+        )
+      } else if (state === 'disconnected') {
+        setRtcState('disconnected')
+      } else if (state === 'closed') {
+        setRtcState('idle')
+      } else {
+        setRtcState('connecting')
+      }
+    }
+
+    const flushPendingCandidates = async () => {
+      const pc = pcRef.current
+      if (!pc) return
+      while (pendingCandidatesRef.current.length > 0) {
+        const candidate = pendingCandidatesRef.current.shift()
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate))
+        } catch {
+          // Ignore stale candidates
+        }
+      }
+    }
+
+    const handleOffer = async ({ sdp }) => {
+      const pc = pcRef.current
+      if (role !== 'receiver' || disposed || !sdp || !pc) return
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp))
+        await flushPendingCandidates()
+        const answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+        socket.emit('webrtc:answer', {
+          otp,
+          token,
+          sdp: pc.localDescription,
+        })
+      } catch (err) {
+        if (!disposed) {
+          setRtcState('failed')
+          setRtcError(err?.message || 'Failed to process WebRTC offer.')
+        }
+      }
+    }
+
+    const handleAnswer = async ({ sdp }) => {
+      const pc = pcRef.current
+      if (role !== 'sender' || disposed || !sdp || !pc) return
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp))
+        await flushPendingCandidates()
+      } catch (err) {
+        if (!disposed) {
+          setRtcState('failed')
+          setRtcError(err?.message || 'Failed to process WebRTC answer.')
+        }
+      }
+    }
+
+    const handleIceCandidate = async ({ candidate }) => {
+      const pc = pcRef.current
+      if (disposed || !candidate || !pc) return
+      if (!pc.remoteDescription) {
+        pendingCandidatesRef.current.push(candidate)
+        return
+      }
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate))
+      } catch {
+        // Ignore invalid/late ICE candidates
+      }
+    }
+
+    const handleWebRtcError = ({ error }) => {
+      if (!disposed && error) {
+        setRtcError(error)
+        setRtcState('failed')
+      }
+    }
+
+    const queueUntilPeer = (name, payload) => {
+      if (!pcRef.current) {
+        queuedSignals.push({ name, payload })
+        return true
+      }
+      return false
+    }
+
+    const onOffer = (payload) => {
+      if (queueUntilPeer('offer', payload)) return
+      handleOffer(payload)
+    }
+    const onAnswer = (payload) => {
+      if (queueUntilPeer('answer', payload)) return
+      handleAnswer(payload)
+    }
+    const onCandidate = (payload) => {
+      if (queueUntilPeer('candidate', payload)) return
+      handleIceCandidate(payload)
+    }
+
+    socket.on('webrtc:offer', onOffer)
+    socket.on('webrtc:answer', onAnswer)
+    socket.on('webrtc:ice-candidate', onCandidate)
+    socket.on('webrtc:error', handleWebRtcError)
+
+    const startPeer = (ice) => {
+      if (disposed) return
+      const pc = new RTCPeerConnection(buildRtcConfiguration(ice))
+      pcRef.current = pc
+      pc.onconnectionstatechange = syncConnectionState
+      pc.oniceconnectionstatechange = syncConnectionState
+      pc.addEventListener('icecandidateerror', (event) => {
+        if (disposed) return
+        const url = String(event?.url || '')
+        const code = event?.errorCode
+        const turnUrl = url.startsWith('turn:') || url.startsWith('turns:')
+        if (!turnUrl && code !== 401 && code !== 438) return
+        const message = code === 401 || code === 438
+          ? 'TURN authentication failed. A direct connection will still be used when it is available.'
+          : 'TURN relay could not be reached. A direct connection will still be used when it is available.'
+        iceErrorRef.current = message
+        setRtcError(message)
+      })
+      pc.onicecandidate = (event) => {
+        if (event.candidate && !disposed) {
+          socket.emit('webrtc:ice-candidate', {
+            otp,
+            token,
+            candidate: event.candidate,
+          })
+        }
+      }
+
+      if (role === 'sender') {
+        const channel = pc.createDataChannel('speeddrop-files', { ordered: true })
+        attachDataChannel(channel)
+        pc.createOffer()
+          .then((offer) => pc.setLocalDescription(offer))
+          .then(() => {
+            if (!disposed && pcRef.current === pc) {
+              socket.emit('webrtc:offer', {
+                otp,
+                token,
+                sdp: pc.localDescription,
+              })
+            }
+          })
+          .catch((err) => {
+            if (!disposed) {
+              setRtcState('failed')
+              setRtcError(err?.message || 'Failed to create WebRTC offer.')
+            }
+          })
+      } else {
+        pc.ondatachannel = (event) => {
+          if (!disposed && event.channel) {
+            attachDataChannel(event.channel)
+          }
+        }
+      }
+
+      const pending = queuedSignals.splice(0)
+      for (const signal of pending) {
+        if (signal.name === 'offer') handleOffer(signal.payload)
+        else if (signal.name === 'answer') handleAnswer(signal.payload)
+        else if (signal.name === 'candidate') handleIceCandidate(signal.payload)
+      }
+    }
+
+    fetch(apiUrl('/api/session/ice'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ otp, token }),
+    })
+      .then(async (response) => {
+        const data = await response.json().catch(() => null)
+        if (!response.ok || !data?.success) {
+          const error = new Error(data?.error || 'Could not load ICE configuration.')
+          error.status = response.status
+          throw error
+        }
+        return data.ice
+      })
+      .then((ice) => {
+        if (!disposed) startPeer(ice)
+      })
+      .catch((err) => {
+        if (disposed) return
+        setRtcState('failed')
+        setRtcError(
+          err?.status === 401
+            ? 'ICE credentials were rejected for this session.'
+            : (err?.message || 'Could not load ICE configuration.')
+        )
+      })
+
+    return () => {
+      disposed = true
+      socket.off('webrtc:offer', onOffer)
+      socket.off('webrtc:answer', onAnswer)
+      socket.off('webrtc:ice-candidate', onCandidate)
+      socket.off('webrtc:error', handleWebRtcError)
+      cleanup()
+    }
+  }, [enabled, socket, otp, token, role, attempt, cleanup])
+
+  return {
+    rtcState,
+    connectionPath,
+    dataChannelState,
+    dataChannel,
+    rtcError,
+    reconnect,
+    cleanup,
+  }
+}
