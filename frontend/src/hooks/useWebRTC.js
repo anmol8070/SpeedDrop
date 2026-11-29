@@ -474,7 +474,7 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
     // after setLocalDescription.
     const startWithIce = (ice) => {
       if (disposed) return
-      turnReadyRef.current = hasTurnServer(ice)
+      turnReadyRef.current = hasTurnServer(buildRtcConfiguration(ice))
       startPeer(ice ?? null)
     }
     if (iceEntry.value) {

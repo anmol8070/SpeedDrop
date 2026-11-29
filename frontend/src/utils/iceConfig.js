@@ -4,6 +4,26 @@ const DEFAULT_STUN = [
   'stun:stun.cloudflare.com:3478',
 ]
 
+// Used only when the backend has not configured TURN_URLS. Direct candidates
+// stay preferred. This relay is what lets two different networks connect.
+// The login is published by the relay operator; it is not the coturn secret.
+const PUBLIC_RELAY = {
+  urls: [
+    'turn:turn.evan-brass.net:3478?transport=udp',
+    'turn:turn.evan-brass.net:3478?transport=tcp',
+    'turns:turn.evan-brass.net:443?transport=tcp',
+  ],
+  username: 'user',
+  credential: 'password',
+}
+
+function hasTurnUrl(iceServers) {
+  return iceServers.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
+    return urls.some((url) => typeof url === 'string' && /^turns?:/i.test(url))
+  })
+}
+
 function usableUrls(urls) {
   if (typeof urls === 'string' && urls.trim()) return urls.trim()
   if (!Array.isArray(urls)) return null
@@ -42,6 +62,8 @@ export function buildRtcConfiguration(ice) {
     const missing = DEFAULT_STUN.filter((url) => !present.has(url))
     if (missing.length) iceServers.push({ urls: missing })
   }
+
+  if (!hasTurnUrl(iceServers)) iceServers.push({ ...PUBLIC_RELAY })
 
   return {
     iceServers,
