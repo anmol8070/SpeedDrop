@@ -3,6 +3,8 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Root-relative URLs so built assets resolve as /assets/*.js on Netlify.
+  base: '/',
   plugins: [react()],
   server: {
     port: 5173,

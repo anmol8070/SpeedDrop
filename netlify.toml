@@ -1,0 +1,41 @@
+# Publish the Vite production build, not the frontend source tree.
+# Base is the frontend package; publish is relative to that directory.
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = "dist"
+
+# Vite already bundles and fingerprints assets. Netlify post-processing
+# can rebundle those modules and serve them with the wrong content type.
+[build.processing]
+  skip_processing = true
+
+# SPA fallback for direct loads and refreshes. force is false so real
+# files such as /assets/*.js are served as themselves, not rewritten to HTML.
+# This app does not use React Router; views are client state. The fallback
+# still keeps unknown paths on the app shell.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+  force = false
+
+[[headers]]
+  for = "/assets/*.js"
+  [headers.values]
+    Content-Type = "application/javascript; charset=UTF-8"
+
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Content-Type = "application/javascript; charset=UTF-8"
+
+[[headers]]
+  for = "/assets/*.mjs"
+  [headers.values]
+    Content-Type = "application/javascript; charset=UTF-8"
+
+[[headers]]
+  for = "/*.mjs"
+  [headers.values]
+    Content-Type = "application/javascript; charset=UTF-8"

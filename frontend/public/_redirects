@@ -1,2 +1,2 @@
-/* /index.html 200
-
+# SPA fallback. 200, not 200!, so existing assets are not rewritten to index.html.
+/*    /index.html   200

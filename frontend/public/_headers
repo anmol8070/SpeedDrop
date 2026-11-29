@@ -1,0 +1,14 @@
+# Netlify reads this from the publish directory (frontend/dist).
+# .jsx has no built-in JavaScript MIME type; these rules cover the
+# hashed files Vite actually emits.
+/assets/*.js
+  Content-Type: application/javascript; charset=UTF-8
+
+/*.js
+  Content-Type: application/javascript; charset=UTF-8
+
+/assets/*.mjs
+  Content-Type: application/javascript; charset=UTF-8
+
+/*.mjs
+  Content-Type: application/javascript; charset=UTF-8
