@@ -66,6 +66,8 @@ SpeedDrop/
 │   │   └── session.test.js
 │   └── .env.example
 │
+├── .github/workflows/
+│   └── backend-health-check.yml  # Scheduled GET /api/health
 ├── render.yaml                 # Render deployment blueprint
 ├── package.json                # Root workspace scripts
 ├── TURN_DEPLOYMENT.md          # Separate Ubuntu coturn host
@@ -233,6 +235,25 @@ git push -u origin main
 3. Open `https://speeddrop.pages.dev` in **Browser B** (or a different device) → click **Receive Files** → enter the OTP
 4. Confirm in Browser A → watch the transfer progress
 5. Download each file individually in Browser B and verify integrity
+
+---
+
+### Backend health monitoring
+
+`.github/workflows/backend-health-check.yml` checks the live backend every 10 minutes. It does not change the backend. Each run sends:
+
+```http
+GET https://speeddrop-39oz.onrender.com/api/health
+```
+
+The request times out after 30 seconds. The job passes only when the response is HTTP 200 and the JSON body contains `"status": "ok"`. The log prints `timestamp`, `http_status`, and `health_result`. A timeout, any other status, or a missing `ok` value fails the job and shows a red X on the Actions tab.
+
+1. Commit this workflow and push it to the repository’s default branch (`main`). Scheduled workflows do not run from other branches.
+2. Open the repository on GitHub → **Actions**. Enable Actions if GitHub asks.
+3. Select **Backend health check** → **Run workflow**. That uses the same check immediately, without waiting for the schedule.
+4. After that run is green, leave the workflow in place. GitHub starts it about every 10 minutes. A schedule can start a few minutes late.
+
+Render’s free tier sleeps after 15 minutes without traffic. A check every 10 minutes keeps the service awake. If it is already asleep, the first request can take about 30 seconds, which is the same limit as this check.
 
 ---
 

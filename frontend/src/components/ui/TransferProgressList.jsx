@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Download, CheckCircle2, XCircle, Loader2,
   Send, Ban, AlertCircle, Gauge, Check, Plus,
@@ -40,11 +41,14 @@ export default function TransferProgressList({
   onStartTransfer,
   onCancelTransfer,
   onDownloadFile,
+  onDownloadAll,
   onAddFiles,
   canAddFiles = false,
 }) {
+  const [savingAll, setSavingAll] = useState(false)
   const isOpen = dataChannelState === 'open'
   const completedCount = fileItems.filter((f) => f.status === 'completed').length
+  const readyCount = fileItems.filter((item) => item.status === 'completed' && item.blob).length
   const hasPending = fileItems.some((item) => item.status === 'pending' || item.status === 'cancelled' || item.status === 'error')
   const shownPercent = transferState === 'completed' ? 100 : overall.percent
   const shownTransferred = transferState === 'completed' ? overall.totalBytes : overall.transferredBytes
@@ -91,7 +95,7 @@ export default function TransferProgressList({
               'Transferring directly via WebRTC (64 KB chunks)…'}
             {transferState === 'completed' &&
               (role === 'receiver'
-                ? 'All files received. Download each file individually below.'
+                ? 'All files received. Download all of them, or save any file on its own.'
                 : 'All files transferred successfully!')}
             {transferState === 'cancelled' && 'Transfer cancelled.'}
             {transferState === 'error' && 'Transfer interrupted.'}
@@ -148,6 +152,35 @@ export default function TransferProgressList({
             </Button>
           )}
         </div>
+      )}
+
+      {role === 'receiver' && fileItems.length > 0 && (
+        <Button
+          variant="primary"
+          className="w-full justify-center"
+          disabled={readyCount === 0 || savingAll}
+          onClick={async () => {
+            if (!onDownloadAll) return
+            setSavingAll(true)
+            try {
+              await onDownloadAll()
+            } finally {
+              setSavingAll(false)
+            }
+          }}
+        >
+          {savingAll ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Saving files…
+            </>
+          ) : (
+            <>
+              <Download className="h-4 w-4" />
+              {readyCount > 0 ? `Download all (${readyCount})` : 'Download all'}
+            </>
+          )}
+        </Button>
       )}
 
       {/* Individual File List */}
@@ -235,7 +268,7 @@ export default function TransferProgressList({
                       ) : (
                         <>
                           <Download className="h-3.5 w-3.5" />
-                          Download
+                          Download file
                         </>
                       )}
                     </Button>

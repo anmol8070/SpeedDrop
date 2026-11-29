@@ -22,7 +22,7 @@ const FEATURES = [
     color: 'text-blue-400',
     bg: 'bg-blue-400/10',
     title: 'No Account Needed',
-    desc: 'Open the app, share the code, done. Zero friction, zero sign-up.',
+    desc: 'Open the app, share your files, done. Zero friction, zero sign-up.',
   },
   {
     icon: Wifi,
@@ -81,7 +81,7 @@ export default function HeroSection({ onSend, onReceive }) {
           style={{ animationDelay: '0.2s', animationFillMode: 'both' }}
         >
           Share files directly between browsers — no uploads, no servers, no limits.
-          Just generate a code and go.
+          Pick your files and send them.
         </p>
 
         {/* CTA Buttons */}

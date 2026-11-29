@@ -23,6 +23,18 @@ function toPlainCandidate(candidate) {
 
 const iceConfigCache = new Map()
 
+function hasTurnServer(ice) {
+  if (ice?.turnEnabled) return true
+  const servers = Array.isArray(ice?.iceServers) ? ice.iceServers : []
+  return servers.some((server) => {
+    const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls]
+    return urls.some((url) => typeof url === 'string' && /^turns?:/i.test(url))
+  })
+}
+
+const DIRECT_FAILURE = 'Peer connection failed. The browsers could not reach each other directly, and this server has no TURN relay. You can retry on the same network.'
+const RELAY_FAILURE = 'Peer connection failed. A direct path was unavailable and the TURN relay did not connect. You can retry.'
+
 function loadIceConfig(otp, token) {
   const key = `${otp}:${token}`
   let entry = iceConfigCache.get(key)
@@ -68,6 +80,7 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
   const dcRef = useRef(null)
   const pendingCandidatesRef = useRef([])
   const iceErrorRef = useRef('')
+  const turnReadyRef = useRef(false)
   const [attempt, setAttempt] = useState(0)
 
   const cleanup = useCallback(() => {
@@ -191,9 +204,10 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
         readConnectionPath()
       } else if (state === 'failed') {
         setRtcState('failed')
+        setDataChannelState('closed')
         setRtcError(
           iceErrorRef.current
-            || 'Peer connection failed. A direct path was unavailable and the TURN relay did not connect. You can retry.'
+            || (turnReadyRef.current ? RELAY_FAILURE : DIRECT_FAILURE)
         )
       } else if (state === 'disconnected') {
         setRtcState('disconnected')
@@ -371,25 +385,19 @@ export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
     }
 
     const iceEntry = loadIceConfig(otp, token)
-    // Host and STUN candidates can connect immediately. A Render round trip
-    // is only needed when TURN credentials were not already cached.
-    startPeer(iceEntry.value ?? null)
-    if (!iceEntry.value) {
-      iceEntry.promise.then((ice) => {
-        if (disposed) return
-        const pc = pcRef.current
-        if (!pc || pc.signalingState === 'closed') return
-        const iceState = pc.iceConnectionState
-        if (iceState === 'connected' || iceState === 'completed') return
-        if (pc.localDescription || pc.remoteDescription) return
-        try {
-          pc.setConfiguration(buildRtcConfiguration(ice))
-        } catch {
-          // The direct attempt is already underway.
-        }
-      }).catch(() => {
-        // Default STUN is already in use.
-      })
+    // The offer has to include TURN when the server has one. Prefetch usually
+    // finishes while the other person is still reading the code. If it has not,
+    // wait for that response before gathering, so a late config is not dropped
+    // after setLocalDescription.
+    const startWithIce = (ice) => {
+      if (disposed) return
+      turnReadyRef.current = hasTurnServer(ice)
+      startPeer(ice ?? null)
+    }
+    if (iceEntry.value) {
+      startWithIce(iceEntry.value)
+    } else {
+      iceEntry.promise.then((ice) => startWithIce(ice)).catch(() => startWithIce(null))
     }
 
     return () => {

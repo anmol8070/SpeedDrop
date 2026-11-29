@@ -15,9 +15,9 @@ const MODES = [
     arrowColor: 'text-blue-400',
     title: 'Send Files',
     subtitle: 'Share instantly',
-    desc: 'Drag & drop any file and get a 6-digit code. Share the code — your friend receives the file directly.',
+    desc: 'Drag and drop your files. A 6-digit code lets the other person receive those files directly.',
     badge: 'No size limit',
-    steps: ['Drop your files', 'Get a code', 'Share & done'],
+    steps: ['Drop your files', 'Share the files', 'They download'],
   },
   {
     id: 'receive',
@@ -33,9 +33,9 @@ const MODES = [
     arrowColor: 'text-violet-400',
     title: 'Receive Files',
     subtitle: 'Enter & download',
-    desc: 'Got a 6-digit code from someone? Enter it here and start downloading the file directly to your device.',
+    desc: 'Someone is sending you files? Enter their 6-digit code and download each file, or all of them.',
     badge: 'Encrypted',
-    steps: ['Enter the code', 'Connect to peer', 'Download file'],
+    steps: ['Enter the 6-digit code', 'Receive the files', 'Download'],
   },
 ]
 

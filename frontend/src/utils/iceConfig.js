@@ -1,6 +1,7 @@
 const DEFAULT_STUN = [
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
 ]
 
 function usableUrls(urls) {
@@ -30,8 +31,20 @@ export function buildRtcConfiguration(ice) {
     iceServers.push(entry)
   }
 
+  if (!iceServers.length) {
+    iceServers.push({ urls: DEFAULT_STUN })
+  } else {
+    const present = new Set()
+    for (const server of iceServers) {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
+      for (const url of urls) present.add(url)
+    }
+    const missing = DEFAULT_STUN.filter((url) => !present.has(url))
+    if (missing.length) iceServers.push({ urls: missing })
+  }
+
   return {
-    iceServers: iceServers.length ? iceServers : [{ urls: DEFAULT_STUN }],
+    iceServers,
     iceTransportPolicy: 'all',
   }
 }

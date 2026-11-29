@@ -9,7 +9,7 @@ const POINTS = [
   {
     icon: KeyRound,
     title: 'You approve who joins',
-    desc: 'A 6-digit code opens the session. You accept one person, or a second, before anything is sent.',
+    desc: 'A 6-digit code lets someone join. You accept one person, or a second, before the files are sent.',
   },
   {
     icon: ShieldCheck,
@@ -31,7 +31,7 @@ export default function PrivacySection() {
             Your files are not uploaded
           </h2>
           <p className="mt-3 text-gray-400">
-            The server only keeps the short-lived code and file names long enough to connect you.
+            The server only keeps the short-lived 6-digit code and the file names long enough to connect you. The files themselves are not uploaded.
           </p>
         </div>
 

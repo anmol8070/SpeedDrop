@@ -90,6 +90,7 @@ export default function ReceivePanel({ onBack }) {
     downloadStates,
     overall,
     downloadFile,
+    downloadAll,
   } = useFileTransfer({
     role: 'receiver',
     dataChannel,
@@ -133,7 +134,7 @@ export default function ReceivePanel({ onBack }) {
 
   async function handleConnect() {
     if (!isComplete) {
-      setError('Please enter all 6 digits of the transfer code.')
+      setError('Please enter all 6 digits so you can receive the files.')
       refs.current[otp.findIndex((d) => !d)]?.focus()
       return
     }
@@ -159,7 +160,7 @@ export default function ReceivePanel({ onBack }) {
       setConnectionStatus(data.session.status || 'pending_approval')
       setStatusMessage('Waiting for the sender to approve your connection request.')
     } catch (err) {
-      setError(err.message || 'Unable to verify OTP. Please try again.')
+      setError(err.message || 'Could not find those files. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -218,7 +219,7 @@ export default function ReceivePanel({ onBack }) {
           <p className="text-sm text-gray-400 leading-relaxed">
             {session
               ? 'Session matched. Monitor your WebRTC peer-to-peer connection below.'
-              : 'Enter the 6-digit code from the sender to establish a direct connection.'}
+              : 'Enter the sender’s 6-digit code to receive their files.'}
           </p>
         </div>
 
@@ -254,7 +255,7 @@ export default function ReceivePanel({ onBack }) {
               </Badge>
 
               <span className="text-xs font-mono text-gray-400">
-                Code: <strong className="text-white">{session.otp}</strong>
+                6-digit code: <strong className="text-white">{session.otp}</strong>
               </span>
             </div>
 
@@ -291,6 +292,7 @@ export default function ReceivePanel({ onBack }) {
                   downloadStates={downloadStates}
                   overall={overall}
                   onDownloadFile={downloadFile}
+                  onDownloadAll={downloadAll}
                 />
               </>
             )}
@@ -310,7 +312,7 @@ export default function ReceivePanel({ onBack }) {
                       : 'Sender Disconnected'}
                   </p>
                   <p className="mt-0.5 text-xs text-gray-300">
-                    {statusMessage || 'Please request a new code from the sender.'}
+                    {statusMessage || 'Ask the sender to share the files again.'}
                   </p>
                 </div>
               </div>
@@ -340,7 +342,7 @@ export default function ReceivePanel({ onBack }) {
               onClick={handleReset}
             >
               <RotateCcw className="h-4 w-4" />
-              {isClosed ? 'Try Another Code' : 'Leave Session'}
+              {isClosed ? 'Receive other files' : 'Leave Session'}
             </Button>
           </GlassCard>
         ) : (
@@ -348,7 +350,7 @@ export default function ReceivePanel({ onBack }) {
             {/* OTP Card */}
             <GlassCard className="mb-6 p-7 sm:p-9">
               <p className="mb-6 text-center text-sm font-medium text-gray-400">
-                Enter transfer code
+                Enter the 6-digit code to receive files
               </p>
 
               {/* OTP Inputs */}
@@ -423,7 +425,7 @@ export default function ReceivePanel({ onBack }) {
               {loading ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  Verifying Code…
+                  Finding the files…
                 </>
               ) : (
                 <>
@@ -436,7 +438,7 @@ export default function ReceivePanel({ onBack }) {
             {/* Tip / paste hint */}
             <div className="mt-4 flex items-center justify-center gap-2 text-xs text-gray-600">
               <Info className="h-3.5 w-3.5" />
-              You can paste the code with Ctrl+V / ⌘V
+              You can paste the 6-digit code with Ctrl+V / ⌘V
             </div>
 
             {/* Security notice */}
@@ -444,9 +446,8 @@ export default function ReceivePanel({ onBack }) {
                             bg-white/[0.03] px-4 py-3 text-xs text-gray-500">
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-400" />
               <span>
-                Codes are <strong className="text-gray-400">single-use</strong> and expire after 5 minutes.
-                Only connect to codes from people you trust — SpeedDrop never stores
-                your files or monitors transfers.
+                The 6-digit code expires after 5 minutes. Only receive files from people you trust.
+                SpeedDrop never stores your files or monitors transfers.
               </span>
             </div>
           </>

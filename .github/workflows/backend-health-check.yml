@@ -1,0 +1,60 @@
+name: Backend health check
+
+on:
+  schedule:
+    # Every 10 minutes. GitHub runs schedules from the default branch only.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    name: GET /api/health
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check backend health
+        env:
+          HEALTH_URL: https://speeddrop-39oz.onrender.com/api/health
+        run: |
+          set -euo pipefail
+          timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          body_file="$(mktemp)"
+          http_status="000"
+
+          if ! http_status="$(
+            curl --silent --show-error --max-time 30 \
+              --output "$body_file" \
+              --write-out "%{http_code}" \
+              "$HEALTH_URL"
+          )"; then
+            echo "timestamp=$timestamp"
+            echo "http_status=${http_status:-000}"
+            echo "health_result=request_failed"
+            echo "::error title=Backend health check failed::GET $HEALTH_URL did not finish within 30 seconds at $timestamp."
+            exit 1
+          fi
+
+          echo "timestamp=$timestamp"
+          echo "http_status=$http_status"
+          echo "response_body:"
+          cat "$body_file"
+          echo
+
+          if [ "$http_status" != "200" ]; then
+            echo "health_result=unexpected_status"
+            echo "::error title=Backend health check failed::Expected HTTP 200 but received $http_status at $timestamp."
+            exit 1
+          fi
+
+          health_status="$(jq -r '.status // empty' "$body_file" 2>/dev/null || true)"
+          if [ "$health_status" != "ok" ]; then
+            echo "health_result=${health_status:-missing}"
+            echo "::error title=Backend health check failed::HTTP 200 but JSON status was '${health_status:-missing}', expected 'ok'. Checked at $timestamp."
+            exit 1
+          fi
+
+          echo "health_result=ok"
+          echo "Backend is healthy."

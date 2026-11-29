@@ -4,6 +4,7 @@ import {
   HIGH_WATER_MARK,
   LOW_WATER_MARK,
   saveFileToDisk,
+  triggerBlobDownload,
   validateIncomingFileMeta,
 } from '../utils/fileTransferProtocol.js'
 import { MAX_FILES, MAX_TOTAL_SIZE } from '../utils/fileValidation.js'
@@ -647,6 +648,40 @@ export function useFileTransfer({
     }
   }, [])
 
+  const downloadAll = useCallback(async () => {
+    const ready = fileItems.filter((item) => item.status === 'completed' && item.blob)
+    if (!ready.length) return false
+
+    let savedAny = false
+    for (let i = 0; i < ready.length; i += 1) {
+      const item = ready[i]
+      setDownloadStates((prev) => ({
+        ...prev,
+        [item.index]: { status: 'downloading', error: '' },
+      }))
+      try {
+        triggerBlobDownload(item.blob, item.name)
+        setDownloadStates((prev) => ({
+          ...prev,
+          [item.index]: { status: 'downloaded', error: '' },
+        }))
+        savedAny = true
+        if (i < ready.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 250))
+        }
+      } catch (err) {
+        setDownloadStates((prev) => ({
+          ...prev,
+          [item.index]: {
+            status: 'error',
+            error: err?.message || `Failed to download "${item.name}".`,
+          },
+        }))
+      }
+    }
+    return savedAny
+  }, [fileItems])
+
   return {
     transferState,
     transferError,
@@ -656,6 +691,7 @@ export function useFileTransfer({
     startTransfer,
     cancelTransfer,
     downloadFile,
+    downloadAll,
   }
 }
 

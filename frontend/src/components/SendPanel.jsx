@@ -274,7 +274,7 @@ export default function SendPanel({ onBack }) {
               <p className="text-sm text-gray-400">
                 {session
                   ? 'Your temporary session is ready. Approve the receiver to connect via WebRTC.'
-                  : 'Select up to 20 files (100 MB max total) to generate a transfer code.'}
+                  : 'Select up to 20 files (100 MB max total) to share them with one or two people.'}
               </p>
             </div>
           </div>
@@ -420,12 +420,12 @@ export default function SendPanel({ onBack }) {
               {loading ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  Generating Transfer Code…
+                  Preparing your files…
                 </>
               ) : (
                 <>
                   <Zap className="h-5 w-5" />
-                  {hasFiles ? 'Generate Transfer Code' : 'Select files to continue'}
+                  {hasFiles ? 'Share these files' : 'Select files to continue'}
                 </>
               )}
             </Button>

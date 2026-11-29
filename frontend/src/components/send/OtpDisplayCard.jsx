@@ -103,7 +103,7 @@ export default function OtpDisplayCard({
                 : 'text-indigo-400 animate-pulse'
             }`}
           />
-          {isExpired ? 'OTP Expired' : meta.label}
+          {isExpired ? 'Expired' : meta.label}
         </Badge>
 
         {connectionStatus === 'waiting' && (
@@ -117,7 +117,7 @@ export default function OtpDisplayCard({
             }`}
           >
             <Clock className="h-3.5 w-3.5" />
-            {isExpired ? 'Expired' : `OTP expires in ${formatCountdown(secondsLeft)}`}
+            {isExpired ? 'Expired' : `Expires in ${formatCountdown(secondsLeft)}`}
           </div>
         )}
       </div>
@@ -134,7 +134,7 @@ export default function OtpDisplayCard({
                 {secondStatus === 'idle' ? 'Incoming Connection Request' : 'Receiver 1 wants to connect'}
               </h3>
               <p className="mt-0.5 text-xs text-gray-300">
-                A receiver entered your 6-digit code and wants to connect to this session.
+                Someone wants to receive your files. Approve them before anything is sent.
               </p>
             </div>
           </div>
@@ -169,7 +169,7 @@ export default function OtpDisplayCard({
             <div>
               <h3 className="text-base font-bold text-white">Second receiver wants to connect</h3>
               <p className="mt-0.5 text-xs text-gray-300">
-                This code can hold two people. Approve to open a second direct link.
+                These files can also go to a second person. Approve to open another direct link.
               </p>
             </div>
           </div>
@@ -221,7 +221,7 @@ export default function OtpDisplayCard({
               <div>
                 <p className="text-sm font-semibold text-white">Room for one more person</p>
                 <p className="mt-0.5 text-xs text-gray-400">
-                  Share the same code with a second account. This session stays single or dual, not a group.
+                  Share these same files with a second person. One session stays single or dual, not a group.
                 </p>
               </div>
             </div>
@@ -248,19 +248,19 @@ export default function OtpDisplayCard({
       {/* Heading */}
       <div className="mb-6 text-center">
         <h2 className="text-xl font-bold text-white sm:text-2xl">
-          {connectionStatus === 'connected' ? 'Active Session Code' : 'Share this 6-digit code'}
+          {connectionStatus === 'connected' ? 'Your files are ready to send' : 'Share your files'}
         </h2>
         <p className="mt-1 text-sm text-gray-400">
           {connectionStatus === 'connected'
             ? secondStatus === 'approved'
-              ? 'Both receivers are on this code. Add more files without starting over.'
-              : 'One receiver is connected. A second person can still join with this code.'
-            : 'Enter this code on the receiving device within 5 minutes.'}
+              ? 'Both people can receive these files. Add more files without starting over.'
+              : 'One person is connected. A second person can still receive these same files.'
+            : 'The other person enters this 6-digit code to receive your files. It lasts 5 minutes.'}
         </p>
       </div>
 
       {/* 6-digit OTP Boxes */}
-      <div className="mb-6 flex items-center justify-center gap-2 sm:gap-3" aria-label={`Transfer code ${session.otp}`}>
+      <div className="mb-6 flex items-center justify-center gap-2 sm:gap-3" aria-label={`6-digit code ${session.otp}`}>
         {session.otp.split('').map((digit, idx) => (
           <div
             key={idx}
@@ -292,7 +292,7 @@ export default function OtpDisplayCard({
           disabled={isExpired}
         >
           {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-          {copied ? 'Copied to Clipboard!' : 'Copy Transfer Code'}
+          {copied ? 'Copied to Clipboard!' : 'Copy 6-digit code'}
         </Button>
 
         <Button
