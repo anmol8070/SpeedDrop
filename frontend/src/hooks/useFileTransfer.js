@@ -3,6 +3,7 @@ import {
   CHUNK_SIZE,
   HIGH_WATER_MARK,
   LOW_WATER_MARK,
+  READ_AHEAD,
   saveFileToDisk,
   triggerBlobDownload,
   validateIncomingFileMeta,
@@ -50,8 +51,13 @@ function waitForBufferDrain(channel, isAborted) {
       if (isAborted()) {
         cleanup()
         reject(new Error('TRANSFER_CANCELLED'))
+        return
       }
-    }, 100)
+      if (channel.bufferedAmount <= LOW_WATER_MARK) {
+        cleanup()
+        resolve()
+      }
+    }, 50)
 
     channel.addEventListener('bufferedamountlow', onLow)
     channel.addEventListener('close', onClose)
@@ -304,35 +310,47 @@ export function useFileTransfer({
             }
           }
 
-          const end = Math.min(offset + CHUNK_SIZE, file.size)
-          const chunkBuffer = await file.slice(offset, end).arrayBuffer()
-          sendAll(chunkBuffer)
+          const readEnd = Math.min(offset + READ_AHEAD, file.size)
+          const block = new Uint8Array(await file.slice(offset, readEnd).arrayBuffer())
+          let local = 0
+          while (local < block.byteLength) {
+            if (abortRef.current) throw new Error('TRANSFER_CANCELLED')
+            for (const channel of channels) {
+              if (channel.bufferedAmount > HIGH_WATER_MARK) {
+                await waitForBufferDrain(channel, () => abortRef.current)
+              }
+            }
 
-          offset = end
-          overallTransferred += chunkBuffer.byteLength
+            const chunkEnd = Math.min(local + CHUNK_SIZE, block.byteLength)
+            const sent = chunkEnd - local
+            sendAll(block.subarray(local, chunkEnd))
+            local = chunkEnd
+            offset += sent
+            overallTransferred += sent
 
-          const now = performance.now()
-          if (now - lastUiUpdate >= 100 || offset === file.size) {
-            lastUiUpdate = now
-            const elapsedSec = Math.max(0.05, (now - startedAt) / 1000)
-            const speedBps = overallTransferred / elapsedSec
-            const filePercent = file.size === 0 ? 100 : Math.round((offset / file.size) * 100)
-            const overallPercent =
-              totalBytes === 0 ? 100 : Math.round((overallTransferred / totalBytes) * 100)
+            const now = performance.now()
+            if (now - lastUiUpdate >= 100 || offset === file.size) {
+              lastUiUpdate = now
+              const elapsedSec = Math.max(0.05, (now - startedAt) / 1000)
+              const speedBps = overallTransferred / elapsedSec
+              const filePercent = file.size === 0 ? 100 : Math.round((offset / file.size) * 100)
+              const overallPercent =
+                totalBytes === 0 ? 100 : Math.round((overallTransferred / totalBytes) * 100)
 
-            setFileItems((prev) =>
-              prev.map((item) =>
-                item.index === i
-                  ? { ...item, transferredBytes: offset, percent: filePercent }
-                  : item
+              setFileItems((prev) =>
+                prev.map((item) =>
+                  item.index === i
+                    ? { ...item, transferredBytes: offset, percent: filePercent }
+                    : item
+                )
               )
-            )
-            setOverall({
-              transferredBytes: overallTransferred,
-              totalBytes,
-              percent: overallPercent,
-              speedBps,
-            })
+              setOverall({
+                transferredBytes: overallTransferred,
+                totalBytes,
+                percent: overallPercent,
+                speedBps,
+              })
+            }
           }
         }
 

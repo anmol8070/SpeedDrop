@@ -1,8 +1,11 @@
 import { MAX_FILES, MAX_FILE_SIZE, MAX_TOTAL_SIZE } from './fileValidation.js'
 
-export const CHUNK_SIZE = 64 * 1024 // 64 KB
-export const LOW_WATER_MARK = 256 * 1024 // 256 KB
-export const HIGH_WATER_MARK = 512 * 1024 // 512 KB
+export const CHUNK_SIZE = 64 * 1024 // 64 KB, the largest message SCTP sends without splitting
+export const READ_AHEAD = 1024 * 1024 // Read 1 MB, then push 64 KB slices with no extra await
+// A 512 KB window drains in one network round trip and caps relay speed near 4 MB/s.
+// Keep several megabytes queued so the link stays full.
+export const LOW_WATER_MARK = 4 * 1024 * 1024
+export const HIGH_WATER_MARK = 16 * 1024 * 1024
 
 /**
  * Format transfer speed in bytes/sec into a readable string.

@@ -16,6 +16,7 @@ const MB = 1024 * 1024
 describe('fileTransferProtocol constants & formatting', () => {
   it('uses 64 KB chunk size and valid backpressure thresholds', () => {
     assert.equal(CHUNK_SIZE, 64 * 1024)
+    assert.ok(HIGH_WATER_MARK >= 8 * MB)
     assert.ok(LOW_WATER_MARK < HIGH_WATER_MARK)
   })
 
