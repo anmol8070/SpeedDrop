@@ -5,6 +5,12 @@
   command = "npm run build"
   publish = "dist"
 
+# Vite inlines these at build time. An empty value makes apiUrl() relative,
+# so the browser posts to the Netlify host and gets 404.
+[build.environment]
+  VITE_API_URL = "https://speeddrop-39oz.onrender.com"
+  VITE_SOCKET_URL = "https://speeddrop-39oz.onrender.com"
+
 # Vite already bundles and fingerprints assets. Netlify post-processing
 # can rebundle those modules and serve them with the wrong content type.
 [build.processing]
@@ -14,6 +20,20 @@
 # files such as /assets/*.js are served as themselves, not rewritten to HTML.
 # This app does not use React Router; views are client state. The fallback
 # still keeps unknown paths on the app shell.
+# Same-origin fallback when a build has no VITE_API_URL. Must be listed
+# before the SPA rule, and forced so POST /api/* is proxied to Render.
+[[redirects]]
+  from = "/api/*"
+  to = "https://speeddrop-39oz.onrender.com/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/socket.io/*"
+  to = "https://speeddrop-39oz.onrender.com/socket.io/:splat"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

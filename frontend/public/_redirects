@@ -1,2 +1,7 @@
+# Proxy API and Socket.IO before the SPA fallback. 200! so these POSTs
+# reach Render instead of being rewritten to index.html.
+/api/*    https://speeddrop-39oz.onrender.com/api/:splat    200!
+/socket.io/*    https://speeddrop-39oz.onrender.com/socket.io/:splat    200!
+
 # SPA fallback. 200, not 200!, so existing assets are not rewritten to index.html.
 /*    /index.html   200
