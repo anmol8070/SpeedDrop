@@ -114,19 +114,15 @@
            focus:ring-offset-[#07070f] active:scale-95 select-none;
     background: linear-gradient(135deg, #6366f1, #8b5cf6);
     box-shadow: 0 4px 20px rgba(99,102,241,0.4);
+    color: #fff;
   }
-  .btn-primary::before {
-    content: '';
-    @apply absolute inset-0 opacity-0 transition-opacity duration-300;
-    background: linear-gradient(135deg, #818cf8, #a78bfa);
-  }
-  .btn-primary:hover::before { @apply opacity-100; }
   .btn-primary:hover {
+    background: linear-gradient(135deg, #818cf8, #a78bfa);
     box-shadow: 0 6px 28px rgba(139,92,246,0.5);
     transform: translateY(-1px);
+    color: #fff;
   }
   .btn-primary:active { transform: scale(0.97); }
-  .btn-primary > * { @apply relative z-10; }
 
   /* Secondary outline button */
   .btn-secondary {
