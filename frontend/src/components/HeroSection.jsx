@@ -118,7 +118,7 @@ export default function HeroSection({ onSend, onReceive }) {
         {/* Feature grid */}
         <div
           id="features"
-          className="grid grid-cols-1 gap-4 text-left sm:grid-cols-2 animate-slide-up"
+          className="scroll-mt-24 grid grid-cols-1 gap-4 text-left sm:grid-cols-2 animate-slide-up"
           style={{ animationDelay: '0.5s', animationFillMode: 'both' }}
         >
           {FEATURES.map((f) => {

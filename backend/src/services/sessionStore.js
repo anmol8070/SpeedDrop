@@ -163,6 +163,9 @@ export function createSessionStore({
       senderSocketId: null,
       receiverToken: null,
       receiverSocketId: null,
+      receiver2Token: null,
+      receiver2SocketId: null,
+      receiver2Status: null, // 'pending' | 'approved' | null
       otp,
       otpActive: true,
       status: 'waiting', // 'waiting' | 'pending_approval' | 'connected'
@@ -203,7 +206,7 @@ export function createSessionStore({
 
   /**
    * Attempt to join a session using a 6-digit OTP.
-   * Allows only one receiver per session.
+   * Allows one receiver, or a second receiver on the same code. A third join is refused.
    */
   function joinSession(otp, now = Date.now()) {
     cleanupExpired(now);
@@ -240,9 +243,10 @@ export function createSessionStore({
       );
     }
 
-    if (session.receiverToken || session.status === 'pending_approval' || session.status === 'connected') {
+    const slotsUsed = (session.receiverToken ? 1 : 0) + (session.receiver2Token ? 1 : 0);
+    if (slotsUsed >= 2) {
       throw new ValidationError(
-        'Another receiver is already occupying this session. Only one receiver is allowed, including while approval is pending.',
+        'This session already has two receivers. A code can be single or dual, not more.',
         409,
         'SESSION_OCCUPIED'
       );
@@ -256,19 +260,29 @@ export function createSessionStore({
       );
     }
 
-    session.receiverToken = crypto.randomUUID();
-    session.status = 'pending_approval';
+    const slot = session.receiverToken ? 2 : 1;
+    const receiverToken = crypto.randomUUID();
+    if (slot === 1) {
+      session.receiverToken = receiverToken;
+      session.status = 'pending_approval';
+    } else {
+      session.receiver2Token = receiverToken;
+      session.receiver2Status = 'pending';
+      if (session.status === 'waiting') session.status = 'pending_approval';
+    }
 
     return {
       sessionId: session.id,
       senderSocketId: session.senderSocketId,
+      slot,
       publicSession: {
         otp: session.otp,
-        status: session.status,
+        status: slot === 2 && session.status === 'connected' ? 'pending_approval' : session.status,
         fileCount: session.files.length,
         totalSize: session.totalSize,
         files: session.files,
-        receiverToken: session.receiverToken,
+        receiverToken,
+        slot,
       },
     };
   }
@@ -289,27 +303,58 @@ export function createSessionStore({
     const sessionId = otpIndex.get(otp);
     if (!sessionId) return null;
     const session = sessions.get(sessionId);
-    if (!session || !receiverToken || session.receiverToken !== receiverToken || now >= session.expiresAt) {
-      return null;
+    if (!session || !receiverToken || now >= session.expiresAt) return null;
+    if (session.receiverToken === receiverToken || session.receiver2Token === receiverToken) {
+      return session;
     }
-    return session;
+    return null;
   }
 
-  function approveReceiver(otp, senderToken, now = Date.now()) {
-    const session = findSessionForSender(otp, senderToken, now);
-    if (!session || !session.receiverToken) return null;
+  function readSlot(slotOrNow, now = Date.now()) {
+    if (slotOrNow === 1 || slotOrNow === 2) return { slot: slotOrNow, now };
+    if (typeof slotOrNow === 'number') return { slot: 1, now: slotOrNow };
+    return { slot: 1, now };
+  }
+
+  function approveReceiver(otp, senderToken, slotOrNow = 1, now = Date.now()) {
+    const parsed = readSlot(slotOrNow, now);
+    const session = findSessionForSender(otp, senderToken, parsed.now);
+    if (!session) return null;
+    if (parsed.slot === 2) {
+      if (!session.receiver2Token) return null;
+      session.receiver2Status = 'approved';
+      session.status = 'connected';
+      return session;
+    }
+    if (!session.receiverToken) return null;
     session.status = 'connected';
     return session;
   }
 
-  function rejectReceiver(otp, senderToken, now = Date.now()) {
-    const session = findSessionForSender(otp, senderToken, now);
-    if (!session || !session.receiverToken) return null;
+  function rejectReceiver(otp, senderToken, slotOrNow = 1, now = Date.now()) {
+    const parsed = readSlot(slotOrNow, now);
+    const session = findSessionForSender(otp, senderToken, parsed.now);
+    if (!session) return null;
+    if (parsed.slot === 2) {
+      if (!session.receiver2Token) return null;
+      const rejectedReceiverSocketId = session.receiver2SocketId;
+      session.receiver2Token = null;
+      session.receiver2SocketId = null;
+      session.receiver2Status = null;
+      return { session, rejectedReceiverSocketId, slot: 2 };
+    }
+    if (!session.receiverToken) return null;
     const rejectedReceiverSocketId = session.receiverSocketId;
     session.receiverToken = null;
     session.receiverSocketId = null;
-    session.status = 'waiting';
-    return { session, rejectedReceiverSocketId };
+    if (session.receiver2Status === 'approved') {
+      session.status = 'connected';
+    } else if (session.receiver2Token) {
+      session.status = 'pending_approval';
+    } else {
+      session.status = 'waiting';
+    }
+    return { session, rejectedReceiverSocketId, slot: 1 };
   }
 
   function handleSocketDisconnect(socketId) {
@@ -318,11 +363,21 @@ export function createSessionStore({
         session.senderSocketId = null;
         return { role: 'sender', session };
       }
+      if (session.receiver2SocketId === socketId) {
+        session.receiver2SocketId = null;
+        session.receiver2Token = null;
+        session.receiver2Status = null;
+        return { role: 'receiver', slot: 2, session };
+      }
       if (session.receiverSocketId === socketId) {
         session.receiverSocketId = null;
         session.receiverToken = null;
-        session.status = 'waiting';
-        return { role: 'receiver', session };
+        if (session.receiver2Status === 'approved') {
+          session.status = 'connected';
+        } else if (!session.receiver2Token) {
+          session.status = 'waiting';
+        }
+        return { role: 'receiver', slot: 1, session };
       }
     }
     return null;
@@ -345,11 +400,19 @@ export function createSessionStore({
     }
 
     if (token === session.senderToken && socketId === session.senderSocketId) {
-      return { role: 'sender', peerSocketId: session.receiverSocketId, session };
+      return { role: 'sender', slot: 1, peerSocketId: session.receiverSocketId, session };
     }
 
     if (token === session.receiverToken && socketId === session.receiverSocketId) {
-      return { role: 'receiver', peerSocketId: session.senderSocketId, session };
+      return { role: 'receiver', slot: 1, peerSocketId: session.senderSocketId, session };
+    }
+
+    if (
+      session.receiver2Status === 'approved' &&
+      token === session.receiver2Token &&
+      socketId === session.receiver2SocketId
+    ) {
+      return { role: 'receiver', slot: 2, peerSocketId: session.senderSocketId, session };
     }
 
     return null;

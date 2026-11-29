@@ -6,7 +6,7 @@ const LINKS = [
   { label: 'Privacy',      href: '#privacy' },
 ]
 
-export default function Footer({ onSend, onReceive }) {
+export default function Footer({ onSend, onReceive, onNavigate }) {
   return (
     <footer
       id="open"
@@ -74,6 +74,10 @@ export default function Footer({ onSend, onReceive }) {
                   <a
                     href={l.href}
                     className="text-gray-500 transition-colors hover:text-gray-200"
+                    onClick={(event) => {
+                      event.preventDefault()
+                      onNavigate?.(l.href.slice(1))
+                    }}
                   >
                     {l.label}
                   </a>
@@ -93,7 +97,7 @@ export default function Footer({ onSend, onReceive }) {
               Made with <Heart className="h-3.5 w-3.5 text-violet-400" /> using React & Tailwind
             </span>
             <a
-              href="https://github.com"
+              href="https://github.com/anmol8070/SpeedDrop"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 text-gray-500 transition-colors hover:text-white"

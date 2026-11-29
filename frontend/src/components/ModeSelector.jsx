@@ -43,7 +43,7 @@ export default function ModeSelector({ onSelect }) {
   return (
     <section
       id="how"
-      className="relative px-4 pb-24 sm:px-6 lg:px-8"
+      className="relative scroll-mt-24 px-4 pb-24 sm:px-6 lg:px-8"
     >
       <div className="mx-auto max-w-4xl">
         {/* Section header */}

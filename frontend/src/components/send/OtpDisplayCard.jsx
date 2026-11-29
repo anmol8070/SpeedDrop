@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Check, Copy, Clock, Shield, RotateCcw, Radio,
-  UserCheck, UserX, CheckCircle2,
+  UserCheck, UserX, CheckCircle2, Users,
 } from 'lucide-react'
 import GlassCard from '../ui/GlassCard.jsx'
 import Button from '../ui/Button.jsx'
@@ -50,6 +50,14 @@ export default function OtpDisplayCard({
   onApprove,
   onReject,
   onReset,
+  secondStatus = 'idle',
+  secondRtcState = 'idle',
+  secondConnectionPath = 'checking',
+  secondDataChannelState = 'closed',
+  secondRtcError = '',
+  onSecondReconnect,
+  onAddFiles,
+  canAddFiles = false,
 }) {
   const [copied, setCopied] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(() => {
@@ -123,7 +131,7 @@ export default function OtpDisplayCard({
             </div>
             <div>
               <h3 className="text-base font-bold text-white">
-                Incoming Connection Request
+                {secondStatus === 'idle' ? 'Incoming Connection Request' : 'Receiver 1 wants to connect'}
               </h3>
               <p className="mt-0.5 text-xs text-gray-300">
                 A receiver entered your 6-digit code and wants to connect to this session.
@@ -135,7 +143,7 @@ export default function OtpDisplayCard({
             <Button
               variant="primary"
               className="flex-1 justify-center"
-              onClick={onApprove}
+              onClick={() => onApprove?.(1)}
             >
               <CheckCircle2 className="h-4 w-4" />
               Approve Connection
@@ -143,10 +151,40 @@ export default function OtpDisplayCard({
             <Button
               variant="secondary"
               className="flex-1 justify-center border-red-500/30 text-red-300 hover:border-red-500/60 hover:bg-red-500/10"
-              onClick={onReject}
+              onClick={() => onReject?.(1)}
             >
               <UserX className="h-4 w-4" />
               Reject
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {secondStatus === 'pending' && (
+        <div className="mb-6 rounded-2xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-5 animate-slide-up">
+          <div className="mb-4 flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20">
+              <Users className="h-5 w-5 text-fuchsia-200" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">Second receiver wants to connect</h3>
+              <p className="mt-0.5 text-xs text-gray-300">
+                This code can hold two people. Approve to open a second direct link.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <Button variant="primary" className="flex-1 justify-center" onClick={() => onApprove?.(2)}>
+              <CheckCircle2 className="h-4 w-4" />
+              Approve second
+            </Button>
+            <Button
+              variant="secondary"
+              className="flex-1 justify-center border-red-500/30 text-red-300 hover:border-red-500/60 hover:bg-red-500/10"
+              onClick={() => onReject?.(2)}
+            >
+              <UserX className="h-4 w-4" />
+              Decline
             </Button>
           </div>
         </div>
@@ -161,16 +199,48 @@ export default function OtpDisplayCard({
             dataChannelState={dataChannelState}
             rtcError={rtcError}
             onReconnect={onReconnect}
+            peerLabel={secondStatus === 'approved' ? 'Receiver 1' : ''}
           />
+          {secondStatus === 'approved' && (
+            <WebRTCStatusBox
+              rtcState={secondRtcState}
+              connectionPath={secondConnectionPath}
+              dataChannelState={secondDataChannelState}
+              rtcError={secondRtcError}
+              onReconnect={onSecondReconnect}
+              peerLabel="Receiver 2"
+            />
+          )}
+          {secondStatus === 'idle' && !isExpired && (
+            <div className="mb-6 flex items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="relative h-12 w-12 shrink-0" aria-hidden="true">
+                <span className="absolute inset-0 rounded-full border-2 border-green-400/70" />
+                <span className="absolute inset-1.5 rounded-full border border-dashed border-indigo-300/70 animate-orbit" />
+                <span className="absolute right-0 top-1 h-2.5 w-2.5 rounded-full bg-indigo-300 shadow-[0_0_10px_rgba(165,180,252,0.9)]" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white">Room for one more person</p>
+                <p className="mt-0.5 text-xs text-gray-400">
+                  Share the same code with a second account. This session stays single or dual, not a group.
+                </p>
+              </div>
+            </div>
+          )}
           <TransferProgressList
             role="sender"
-            dataChannelState={dataChannelState}
+            dataChannelState={
+              dataChannelState === 'open' || secondDataChannelState === 'open'
+                ? 'open'
+                : dataChannelState
+            }
             transferState={transferState}
             transferError={transferError}
             fileItems={fileItems}
             overall={overall}
             onStartTransfer={onStartTransfer}
             onCancelTransfer={onCancelTransfer}
+            onAddFiles={onAddFiles}
+            canAddFiles={canAddFiles}
           />
         </>
       )}
@@ -182,7 +252,9 @@ export default function OtpDisplayCard({
         </h2>
         <p className="mt-1 text-sm text-gray-400">
           {connectionStatus === 'connected'
-            ? 'Session is locked to one approved receiver.'
+            ? secondStatus === 'approved'
+              ? 'Both receivers are on this code. Add more files without starting over.'
+              : 'One receiver is connected. A second person can still join with this code.'
             : 'Enter this code on the receiving device within 5 minutes.'}
         </p>
       </div>

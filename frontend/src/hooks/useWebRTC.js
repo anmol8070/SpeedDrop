@@ -57,7 +57,7 @@ function loadIceConfig(otp, token) {
  * ICE servers come from the backend. Direct candidates stay preferred; TURN is
  * only selected when a direct path is unavailable.
  */
-export function useWebRTC({ role, socket, otp, token, enabled }) {
+export function useWebRTC({ role, socket, otp, token, enabled, slot = 1 }) {
   const [rtcState, setRtcState] = useState('idle') // 'idle' | 'connecting' | 'connected' | 'disconnected' | 'failed'
   const [connectionPath, setConnectionPath] = useState('checking') // 'checking' | 'direct' | 'relay'
   const [dataChannelState, setDataChannelState] = useState('closed') // 'closed' | 'connecting' | 'open'
@@ -230,6 +230,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
         socket.emit('webrtc:answer', {
           otp,
           token,
+          slot,
           sdp: answer,
         })
       } catch (err) {
@@ -240,9 +241,10 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
       }
     }
 
-    const handleAnswer = async ({ sdp }) => {
+    const handleAnswer = async ({ sdp, slot: incomingSlot }) => {
       const pc = pcRef.current
       if (role !== 'sender' || disposed || !sdp || !pc) return
+      if ((incomingSlot || 1) !== slot) return
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(sdp))
         await flushPendingCandidates()
@@ -254,9 +256,10 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
       }
     }
 
-    const handleIceCandidate = async ({ candidate }) => {
+    const handleIceCandidate = async ({ candidate, slot: incomingSlot }) => {
       const pc = pcRef.current
       if (disposed || !candidate || !pc) return
+      if (role === 'sender' && (incomingSlot || 1) !== slot) return
       if (!pc.remoteDescription) {
         pendingCandidatesRef.current.push(candidate)
         return
@@ -303,7 +306,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
     socket.on('webrtc:error', handleWebRtcError)
 
     const announceReady = () => {
-      if (!disposed) socket.emit('webrtc:ready', { otp, token })
+      if (!disposed) socket.emit('webrtc:ready', { otp, token, slot })
     }
     socket.on('connect', announceReady)
     if (socket.connected) announceReady()
@@ -330,7 +333,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
         if (disposed) return
         const candidate = toPlainCandidate(event.candidate)
         if (!candidate) return
-        socket.emit('webrtc:ice-candidate', { otp, token, candidate })
+        socket.emit('webrtc:ice-candidate', { otp, token, slot, candidate })
       }
 
       if (role === 'sender') {
@@ -342,7 +345,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
             if (!disposed && pcRef.current === pc) {
               const offer = toPlainSdp(pc.localDescription)
               if (!offer) return
-              socket.emit('webrtc:offer', { otp, token, sdp: offer })
+              socket.emit('webrtc:offer', { otp, token, slot, sdp: offer })
             }
           })
           .catch((err) => {
@@ -398,7 +401,7 @@ export function useWebRTC({ role, socket, otp, token, enabled }) {
       socket.off('webrtc:error', handleWebRtcError)
       cleanup()
     }
-  }, [enabled, socket, otp, token, role, attempt, cleanup])
+  }, [enabled, socket, otp, token, role, slot, attempt, cleanup])
 
   return {
     rtcState,

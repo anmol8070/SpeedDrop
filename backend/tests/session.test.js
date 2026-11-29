@@ -87,12 +87,18 @@ describe('SessionStore unit tests', () => {
 
     const joined = store.joinSession(created.otp);
     assert.equal(joined.publicSession.status, 'pending_approval');
+    assert.equal(joined.slot, 1);
 
-    // Second receiver is blocked while pending approval
+    const second = store.joinSession(created.otp);
+    assert.equal(second.slot, 2);
+    assert.ok(second.publicSession.receiverToken);
+
     assert.throws(
       () => store.joinSession(created.otp),
       (err) => err.statusCode === 409 && err.code === 'SESSION_OCCUPIED'
     );
+
+    assert.ok(store.rejectReceiver(created.otp, created.senderToken, 2));
 
     // Reject frees the session back to waiting
     const rejected = store.rejectReceiver(created.otp, created.senderToken);
@@ -196,10 +202,10 @@ describe('SessionStore unit tests', () => {
     assert.equal(auth?.role, 'sender');
     assert.equal(auth?.peerSocketId, 'recv-sock');
 
-    // A second receiver is still refused after the OTP window.
+    // A second receiver is refused after the OTP window.
     assert.throws(
       () => store.joinSession(created.otp, afterOtp),
-      (err) => err.statusCode === 409 && err.code === 'SESSION_OCCUPIED'
+      (err) => err.statusCode === 410 && err.code === 'OTP_EXPIRED'
     );
 
     // A session that nobody joined still reports the OTP as expired,
@@ -250,10 +256,7 @@ describe('SessionStore unit tests', () => {
 
     assert.throws(
       () => store.joinSession(created.otp, afterOtp),
-      (err) => err.statusCode === 409
-        && err.code === 'SESSION_OCCUPIED'
-        && /occupying this session/i.test(err.message)
-        && /approval is pending/i.test(err.message)
+      (err) => err.statusCode === 410 && err.code === 'OTP_EXPIRED'
     );
 
     const approved = store.approveReceiver(created.otp, created.senderToken, afterOtp);
@@ -359,13 +362,18 @@ describe('Session HTTP API integration tests (/api/session/create & /api/session
     ]);
     assert.ok(join1.json.session.receiverToken);
 
-    // Duplicate receiver attempt is rejected with 409
     const join2 = await postJson(`${baseUrl}/api/session/join`, { otp });
-    assert.equal(join2.status, 409);
-    assert.equal(join2.json.success, false);
-    assert.equal(join2.json.code, 'SESSION_OCCUPIED');
-    assert.match(join2.json.error, /already occupying this session/i);
-    assert.match(join2.json.error, /including while approval is pending/i);
+    assert.equal(join2.status, 200);
+    assert.equal(join2.json.success, true);
+    assert.equal(join2.json.session.slot, 2);
+    assert.ok(join2.json.session.receiverToken);
+    assert.notEqual(join2.json.session.receiverToken, join1.json.session.receiverToken);
+
+    const join3 = await postJson(`${baseUrl}/api/session/join`, { otp });
+    assert.equal(join3.status, 409);
+    assert.equal(join3.json.success, false);
+    assert.equal(join3.json.code, 'SESSION_OCCUPIED');
+    assert.match(join3.json.error, /two receivers/i);
   });
 
   it('returns 400 for malformed OTP format and 404 for unknown OTP', async () => {

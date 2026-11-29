@@ -34,15 +34,11 @@ const MAX_QUEUED_SIGNALS = 64;
 function signalState(session) {
   if (!session.signalRelay) {
     session.signalRelay = {
-      ready: { sender: false, receiver: false },
-      queue: { sender: [], receiver: [] },
+      ready: { sender: false, receiver: false, receiver2: false },
+      queue: { sender: [], receiver: [], receiver2: [] },
     };
   }
   return session.signalRelay;
-}
-
-function peerRole(role) {
-  return role === 'sender' ? 'receiver' : 'sender';
 }
 
 function enqueueSignal(session, targetRole, event, payload) {
@@ -68,14 +64,30 @@ function clearSignalReady(session, role) {
 
 // Deliver now when the other browser has attached its signaling listeners.
 // Otherwise hold the signal: host candidates are generated before the peer joins.
-function relaySignal(io, auth, event, payload) {
-  const targetRole = peerRole(auth.role);
-  const state = signalState(auth.session);
-  if (state.ready[targetRole] && auth.peerSocketId) {
-    io.to(auth.peerSocketId).emit(event, payload);
+function signalKey(auth) {
+  if (auth.role === 'sender') return 'sender';
+  return auth.slot === 2 ? 'receiver2' : 'receiver';
+}
+
+function deliverSignal(io, session, key, socketId, event, payload) {
+  const state = signalState(session);
+  if (state.ready[key] && socketId) {
+    io.to(socketId).emit(event, payload);
     return;
   }
-  enqueueSignal(auth.session, targetRole, event, payload);
+  enqueueSignal(session, key, event, payload);
+}
+
+function relaySignal(io, auth, event, payload, slot) {
+  if (auth.role === 'sender') {
+    const targetSlot = slot === 2 ? 2 : 1;
+    const socketId = targetSlot === 2 ? auth.session.receiver2SocketId : auth.session.receiverSocketId;
+    const key = targetSlot === 2 ? 'receiver2' : 'receiver';
+    deliverSignal(io, auth.session, key, socketId, event, { ...payload, slot: targetSlot });
+    return;
+  }
+  const stamped = auth.slot === 2 ? 2 : 1;
+  deliverSignal(io, auth.session, 'sender', auth.peerSocketId, event, { ...payload, slot: stamped });
 }
 
 export function registerSocketHandlers(io, store = defaultStore) {
@@ -112,27 +124,40 @@ export function registerSocketHandlers(io, store = defaultStore) {
         return;
       }
 
-      session.receiverSocketId = socket.id;
+      const isSecond = session.receiver2Token === receiverToken;
+      if (isSecond) {
+        session.receiver2SocketId = socket.id;
+      } else {
+        session.receiverSocketId = socket.id;
+      }
       socket.join(`session:${session.id}`);
-      socket.emit('session:status', { status: session.status });
+      const joinedStatus = isSecond
+        ? (session.receiver2Status === 'approved' ? 'connected' : 'pending_approval')
+        : session.status;
+      socket.emit('session:status', { status: joinedStatus, slot: isSecond ? 2 : 1 });
     });
 
-    socket.on('sender:decision', ({ otp, senderToken, decision } = {}) => {
+    socket.on('sender:decision', ({ otp, senderToken, decision, slot } = {}) => {
+      const targetSlot = slot === 2 ? 2 : 1;
       if (decision === 'approve') {
-        const session = store.approveReceiver(otp, senderToken);
+        const session = store.approveReceiver(otp, senderToken, targetSlot);
         if (!session) {
           socket.emit('session:error', { error: 'No pending receiver to approve.' });
           return;
         }
-        io.to(`session:${session.id}`).emit('session:status', {
+        const peerId = targetSlot === 2 ? session.receiver2SocketId : session.receiverSocketId;
+        const notice = {
           status: 'connected',
+          slot: targetSlot,
           message: 'Connection approved! Establishing WebRTC peer connection…',
-        });
+        };
+        if (peerId) io.to(peerId).emit('session:status', notice);
+        socket.emit('session:status', notice);
         return;
       }
 
       if (decision === 'reject') {
-        const result = store.rejectReceiver(otp, senderToken);
+        const result = store.rejectReceiver(otp, senderToken, targetSlot);
         if (!result) {
           socket.emit('session:error', { error: 'No pending receiver to reject.' });
           return;
@@ -143,14 +168,18 @@ export function registerSocketHandlers(io, store = defaultStore) {
           if (receiverSocket) {
             receiverSocket.emit('session:status', {
               status: 'rejected',
+              slot: targetSlot,
               message: 'The sender declined your connection request.',
             });
             receiverSocket.leave(`session:${session.id}`);
           }
         }
         socket.emit('session:status', {
-          status: 'waiting',
-          message: 'Connection request declined. Waiting for a receiver.',
+          status: session.status,
+          slot: targetSlot,
+          message: targetSlot === 2
+            ? 'Second receiver declined.'
+            : 'Connection request declined. Waiting for a receiver.',
         });
       }
     });
@@ -169,16 +198,16 @@ export function registerSocketHandlers(io, store = defaultStore) {
     socket.on('webrtc:ready', ({ otp, token } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
       if (!auth) return;
-      flushSignals(socket, auth.session, auth.role);
+      flushSignals(socket, auth.session, signalKey(auth));
     });
 
-    socket.on('webrtc:offer', ({ otp, token, sdp } = {}) => {
+    socket.on('webrtc:offer', ({ otp, token, sdp, slot } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
       if (!auth || auth.role !== 'sender' || !isValidSdp(sdp) || sdp.type !== 'offer') {
         socket.emit('webrtc:error', { error: 'Unauthorized or invalid WebRTC offer.' });
         return;
       }
-      relaySignal(io, auth, 'webrtc:offer', { sdp });
+      relaySignal(io, auth, 'webrtc:offer', { sdp }, slot);
     });
 
     socket.on('webrtc:answer', ({ otp, token, sdp } = {}) => {
@@ -190,13 +219,13 @@ export function registerSocketHandlers(io, store = defaultStore) {
       relaySignal(io, auth, 'webrtc:answer', { sdp });
     });
 
-    socket.on('webrtc:ice-candidate', ({ otp, token, candidate } = {}) => {
+    socket.on('webrtc:ice-candidate', ({ otp, token, candidate, slot } = {}) => {
       const auth = store.verifyAuthorizedPeer(otp, token, socket.id);
       if (!auth || !isValidCandidate(candidate)) {
         socket.emit('webrtc:error', { error: 'Unauthorized or invalid ICE candidate.' });
         return;
       }
-      relaySignal(io, auth, 'webrtc:ice-candidate', { candidate });
+      relaySignal(io, auth, 'webrtc:ice-candidate', { candidate }, slot);
     });
 
     socket.on('disconnect', (reason) => {
@@ -205,19 +234,34 @@ export function registerSocketHandlers(io, store = defaultStore) {
       }
       const affected = store.handleSocketDisconnect(socket.id);
       if (!affected) return;
-      clearSignalReady(affected.session, affected.role);
+      const signalRole = affected.role === 'sender'
+        ? 'sender'
+        : (affected.slot === 2 ? 'receiver2' : 'receiver');
+      clearSignalReady(affected.session, signalRole);
 
-      const { role, session } = affected;
+      const { role, session, slot } = affected;
       if (role === 'receiver' && session.senderSocketId) {
-        io.to(session.senderSocketId).emit('session:status', {
-          status: 'waiting',
-          message: 'Receiver disconnected. Waiting for a receiver.',
-        });
-      } else if (role === 'sender' && session.receiverSocketId) {
-        io.to(session.receiverSocketId).emit('session:status', {
+        if (session.status === 'connected') {
+          io.to(session.senderSocketId).emit('session:peer-left', {
+            slot: slot || 1,
+            message: slot === 2
+              ? 'The second receiver disconnected.'
+              : 'The first receiver disconnected.',
+          });
+        } else {
+          io.to(session.senderSocketId).emit('session:status', {
+            status: 'waiting',
+            slot: slot || 1,
+            message: 'Receiver disconnected. Waiting for a receiver.',
+          });
+        }
+      } else if (role === 'sender') {
+        const notice = {
           status: 'sender_disconnected',
           message: 'The sender disconnected from the session.',
-        });
+        };
+        if (session.receiverSocketId) io.to(session.receiverSocketId).emit('session:status', notice);
+        if (session.receiver2SocketId) io.to(session.receiver2SocketId).emit('session:status', notice);
       }
     });
   });

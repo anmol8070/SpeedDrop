@@ -8,6 +8,8 @@ import {
 } from '../utils/fileTransferProtocol.js'
 import { MAX_FILES, MAX_TOTAL_SIZE } from '../utils/fileValidation.js'
 
+const NO_EXTRA_CHANNELS = []
+
 /**
  * Wait until DataChannel bufferedAmount drops below LOW_WATER_MARK,
  * or abort immediately if channel closes or transfer is cancelled.
@@ -55,7 +57,13 @@ function waitForBufferDrain(channel, isAborted) {
   })
 }
 
-export function useFileTransfer({ role, dataChannel, dataChannelState, files = [] }) {
+export function useFileTransfer({
+  role,
+  dataChannel,
+  dataChannelState,
+  files = [],
+  extraChannels = NO_EXTRA_CHANNELS,
+}) {
   const [transferState, setTransferState] = useState('idle') // 'idle' | 'transferring' | 'completed' | 'cancelled' | 'error'
   const [transferError, setTransferError] = useState('')
   const [fileItems, setFileItems] = useState([])
@@ -69,6 +77,11 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
 
   const abortRef = useRef(false)
   const blobUrlsRef = useRef([])
+  const completedKeysRef = useRef(new Set())
+  const transferStateRef = useRef(transferState)
+  const fileItemsRef = useRef(fileItems)
+  transferStateRef.current = transferState
+  fileItemsRef.current = fileItems
 
   // Receiver state refs (avoid unnecessary copies/re-renders during 64 KB chunks)
   const rxStateRef = useRef({
@@ -93,14 +106,38 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
 
   useEffect(() => () => revokeAllBlobs(), [revokeAllBlobs])
 
-  // Initialize sender file list when files change while idle
+  // Keep completed rows when the transfer finishes or when more files are added.
+  // Re-running this on transferState used to wipe a finished transfer back to 0%.
   useEffect(() => {
     if (role !== 'sender') return
-    if (transferState === 'transferring') return
+    if (transferStateRef.current === 'transferring') return
 
-    const totalBytes = files.reduce((sum, f) => sum + f.size, 0)
-    setFileItems(
-      files.map((f, index) => ({
+    if (files.length === 0) {
+      completedKeysRef.current = new Set()
+      setFileItems([])
+      setOverall({ transferredBytes: 0, totalBytes: 0, percent: 0, speedBps: 0 })
+      return
+    }
+
+    const prev = fileItemsRef.current
+    const next = files.map((f, index) => {
+      const key = `${index}:${f.name}:${f.size}`
+      const existing = prev.find(
+        (item) => item.index === index && item.name === f.name && item.size === f.size
+      )
+      if (existing?.status === 'completed' || completedKeysRef.current.has(key)) {
+        completedKeysRef.current.add(key)
+        return {
+          index,
+          name: f.name,
+          size: f.size,
+          type: f.type || 'application/octet-stream',
+          transferredBytes: f.size,
+          percent: 100,
+          status: 'completed',
+        }
+      }
+      return {
         index,
         name: f.name,
         size: f.size,
@@ -108,15 +145,21 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
         transferredBytes: 0,
         percent: 0,
         status: 'pending',
-      }))
-    )
-    setOverall({
-      transferredBytes: 0,
-      totalBytes,
-      percent: 0,
-      speedBps: 0,
+      }
     })
-  }, [role, files, transferState])
+
+    const totalBytes = next.reduce((sum, item) => sum + item.size, 0)
+    const transferredBytes = next.reduce(
+      (sum, item) => sum + (item.status === 'completed' ? item.size : 0),
+      0
+    )
+    const percent = totalBytes === 0 ? 0 : Math.round((transferredBytes / totalBytes) * 100)
+    setFileItems(next)
+    setOverall({ transferredBytes, totalBytes, percent, speedBps: 0 })
+    if (next.some((item) => item.status === 'pending') && transferStateRef.current === 'completed') {
+      setTransferState('idle')
+    }
+  }, [role, files])
 
   // Initialize receiver file preview list before transfer starts
   useEffect(() => {
@@ -158,7 +201,10 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
   // ── Sender: Start 64 KB chunked transfer with backpressure ──────────────────
   const startTransfer = useCallback(async () => {
     if (role !== 'sender') return
-    if (!dataChannel || dataChannel.readyState !== 'open') {
+    const channels = [dataChannel, ...extraChannels].filter(
+      (channel) => channel && channel.readyState === 'open'
+    )
+    if (channels.length === 0) {
       setTransferError('WebRTC DataChannel is not open yet.')
       setTransferState('error')
       return
@@ -176,29 +222,56 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
       return
     }
 
+    const pendingIndexes = []
+    files.forEach((file, index) => {
+      const key = `${index}:${file.name}:${file.size}`
+      if (!completedKeysRef.current.has(key)) pendingIndexes.push(index)
+    })
+    if (pendingIndexes.length === 0) {
+      setTransferState('completed')
+      setOverall((prev) => ({
+        ...prev,
+        transferredBytes: totalBytes,
+        totalBytes,
+        percent: 100,
+        speedBps: 0,
+      }))
+      return
+    }
+
     abortRef.current = false
     setTransferError('')
     setTransferState('transferring')
-    dataChannel.bufferedAmountLowThreshold = LOW_WATER_MARK
+    for (const channel of channels) {
+      channel.bufferedAmountLowThreshold = LOW_WATER_MARK
+    }
 
     const startedAt = performance.now()
-    let overallTransferred = 0
+    let overallTransferred = files.reduce((sum, file, index) => {
+      const key = `${index}:${file.name}:${file.size}`
+      return sum + (completedKeysRef.current.has(key) ? file.size : 0)
+    }, 0)
     let lastUiUpdate = 0
 
-    setFileItems(
-      files.map((f, index) => ({
-        index,
-        name: f.name,
-        size: f.size,
-        type: f.type || 'application/octet-stream',
-        transferredBytes: 0,
-        percent: 0,
-        status: 'pending',
-      }))
+    setFileItems((prev) =>
+      prev.map((item) =>
+        pendingIndexes.includes(item.index)
+          ? { ...item, transferredBytes: 0, percent: 0, status: 'pending' }
+          : item
+      )
     )
 
+    const sendAll = (payload) => {
+      for (const channel of channels) {
+        if (channel.readyState !== 'open') {
+          throw new Error('DataChannel closed during transfer.')
+        }
+        channel.send(payload)
+      }
+    }
+
     try {
-      for (let i = 0; i < files.length; i += 1) {
+      for (const i of pendingIndexes) {
         if (abortRef.current) throw new Error('TRANSFER_CANCELLED')
         const file = files[i]
 
@@ -209,7 +282,7 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
         )
 
         // Send metadata before transferring file chunks
-        dataChannel.send(
+        sendAll(
           JSON.stringify({
             type: 'file-start',
             index: i,
@@ -224,17 +297,15 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
         while (offset < file.size) {
           if (abortRef.current) throw new Error('TRANSFER_CANCELLED')
 
-          if (dataChannel.bufferedAmount > HIGH_WATER_MARK) {
-            await waitForBufferDrain(dataChannel, () => abortRef.current)
-          }
-
-          if (dataChannel.readyState !== 'open') {
-            throw new Error('DataChannel closed during transfer.')
+          for (const channel of channels) {
+            if (channel.bufferedAmount > HIGH_WATER_MARK) {
+              await waitForBufferDrain(channel, () => abortRef.current)
+            }
           }
 
           const end = Math.min(offset + CHUNK_SIZE, file.size)
           const chunkBuffer = await file.slice(offset, end).arrayBuffer()
-          dataChannel.send(chunkBuffer)
+          sendAll(chunkBuffer)
 
           offset = end
           overallTransferred += chunkBuffer.byteLength
@@ -273,7 +344,8 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
           )
         }
 
-        dataChannel.send(JSON.stringify({ type: 'file-end', index: i }))
+        sendAll(JSON.stringify({ type: 'file-end', index: i }))
+        completedKeysRef.current.add(`${i}:${file.name}:${file.size}`)
 
         setFileItems((prev) =>
           prev.map((item) =>
@@ -284,7 +356,7 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
         )
       }
 
-      dataChannel.send(JSON.stringify({ type: 'transfer-complete' }))
+      sendAll(JSON.stringify({ type: 'transfer-complete' }))
       setOverall((prev) => ({
         ...prev,
         transferredBytes: totalBytes,
@@ -311,20 +383,23 @@ export function useFileTransfer({ role, dataChannel, dataChannelState, files = [
         )
       }
     }
-  }, [role, dataChannel, files])
+  }, [role, dataChannel, extraChannels, files])
 
   // ── Sender: Cancel active transfer ──────────────────────────────────────────
   const cancelTransfer = useCallback(() => {
     abortRef.current = true
-    if (dataChannel && dataChannel.readyState === 'open') {
+    const channels = [dataChannel, ...extraChannels].filter(
+      (channel) => channel && channel.readyState === 'open'
+    )
+    for (const channel of channels) {
       try {
-        dataChannel.send(JSON.stringify({ type: 'transfer-cancelled' }))
+        channel.send(JSON.stringify({ type: 'transfer-cancelled' }))
       } catch {
         // ignore
       }
     }
     setTransferState('cancelled')
-  }, [dataChannel])
+  }, [dataChannel, extraChannels])
 
   // ── Receiver: Listen for metadata & binary chunks ───────────────────────────
   useEffect(() => {

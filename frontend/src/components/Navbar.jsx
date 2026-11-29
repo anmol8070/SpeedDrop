@@ -8,8 +8,13 @@ const NAV_LINKS = [
   { label: 'Open Source',  href: '#open' },
 ]
 
-export default function Navbar({ onSend, onReceive }) {
+export default function Navbar({ onSend, onReceive, onNavigate }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const openSection = (event, href) => {
+    event.preventDefault()
+    onNavigate?.(href.slice(1))
+    setMenuOpen(false)
+  }
 
   return (
     <header className="fixed inset-x-0 top-0 z-50">
@@ -38,6 +43,7 @@ export default function Navbar({ onSend, onReceive }) {
               <li key={l.label}>
                 <a
                   href={l.href}
+                  onClick={(event) => openSection(event, l.href)}
                   className="text-sm font-medium text-gray-400 transition-colors hover:text-gray-100"
                 >
                   {l.label}
@@ -77,7 +83,7 @@ export default function Navbar({ onSend, onReceive }) {
                 <li key={l.label}>
                   <a
                     href={l.href}
-                    onClick={() => setMenuOpen(false)}
+                    onClick={(event) => openSection(event, l.href)}
                     className="block rounded-xl px-4 py-2.5 text-sm font-medium text-gray-300
                                transition-colors hover:bg-white/5 hover:text-white"
                   >

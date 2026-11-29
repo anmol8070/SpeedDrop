@@ -37,18 +37,31 @@ const STATE_CONFIG = {
   },
 }
 
+function ConnectingOrbit() {
+  return (
+    <div className="relative h-12 w-12 shrink-0" aria-hidden="true">
+      <span className="absolute inset-0 rounded-full border border-indigo-400/25" />
+      <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-indigo-300 border-r-indigo-400/80 animate-orbit" />
+      <span className="absolute inset-1.5 rounded-full border-2 border-transparent border-b-violet-300 border-l-fuchsia-400/80 animate-orbit-reverse" />
+      <span className="absolute inset-0 m-auto h-2.5 w-2.5 rounded-full bg-indigo-200 shadow-[0_0_12px_rgba(129,140,248,0.9)] animate-pulse" />
+    </div>
+  )
+}
+
 export default function WebRTCStatusBox({
   rtcState,
   connectionPath = 'checking',
   dataChannelState,
   rtcError,
   onReconnect,
+  peerLabel = '',
 }) {
   if (!rtcState || rtcState === 'idle') return null
 
   const label = connectionStatusLabel(rtcState, connectionPath)
   const cfg = STATE_CONFIG[label] || STATE_CONFIG.Connecting
   const Icon = cfg.icon
+  const showOrbit = label === 'Connecting'
   const showRetry = (rtcState === 'failed' || rtcState === 'disconnected') && typeof onReconnect === 'function'
   const description = rtcState === 'disconnected'
     ? 'The connection was interrupted. You can retry.'
@@ -58,8 +71,17 @@ export default function WebRTCStatusBox({
     <div className={`mb-6 rounded-2xl border p-4 animate-slide-up ${cfg.boxClass}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${cfg.iconClass} ${cfg.spin ? 'animate-spin' : ''}`} />
+          {showOrbit ? (
+            <ConnectingOrbit />
+          ) : (
+            <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${cfg.iconClass}`} />
+          )}
           <div>
+            {peerLabel && (
+              <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/50">
+                {peerLabel}
+              </p>
+            )}
             <p className="text-sm font-semibold">{cfg.title}</p>
             <p className="mt-0.5 text-xs opacity-80">{description}</p>
             <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-medium">

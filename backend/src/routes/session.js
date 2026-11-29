@@ -65,7 +65,7 @@ export function createSessionRouter(
 
   /**
    * POST /api/session/join
-   * Validates the 6-digit OTP, ensures only one receiver joins per session,
+   * Validates the 6-digit OTP. A code accepts one receiver, or a second one.
    * and notifies the sender in real time via Socket.IO.
    */
   router.post('/join', joinLimiter, (req, res, next) => {
@@ -79,6 +79,7 @@ export function createSessionRouter(
       if (io) {
         io.to(`session:${result.sessionId}`).emit('session:receiver-requested', {
           status: result.publicSession.status,
+          slot: result.slot || 1,
           requestedAt: new Date().toISOString(),
         });
       }

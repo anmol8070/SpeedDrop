@@ -1,6 +1,6 @@
 import {
   Download, CheckCircle2, XCircle, Loader2,
-  Send, Ban, AlertCircle, Gauge, Check,
+  Send, Ban, AlertCircle, Gauge, Check, Plus,
   File, FileImage, FileVideo, FileAudio,
   FileText, FileArchive, FileCode,
 } from 'lucide-react'
@@ -40,9 +40,14 @@ export default function TransferProgressList({
   onStartTransfer,
   onCancelTransfer,
   onDownloadFile,
+  onAddFiles,
+  canAddFiles = false,
 }) {
   const isOpen = dataChannelState === 'open'
   const completedCount = fileItems.filter((f) => f.status === 'completed').length
+  const hasPending = fileItems.some((item) => item.status === 'pending' || item.status === 'cancelled' || item.status === 'error')
+  const shownPercent = transferState === 'completed' ? 100 : overall.percent
+  const shownTransferred = transferState === 'completed' ? overall.totalBytes : overall.transferredBytes
 
   return (
     <div className="mb-6 space-y-4">
@@ -58,7 +63,7 @@ export default function TransferProgressList({
               {formatSpeed(overall.speedBps)}
             </span>
             <span>
-              {formatFileSize(overall.transferredBytes)} / {formatFileSize(overall.totalBytes)}
+              {formatFileSize(shownTransferred)} / {formatFileSize(overall.totalBytes)}
             </span>
           </div>
         </div>
@@ -72,7 +77,7 @@ export default function TransferProgressList({
                 ? 'bg-red-500'
                 : 'bg-gradient-to-r from-blue-500 via-indigo-500 to-violet-500'
             }`}
-            style={{ width: `${overall.percent}%` }}
+            style={{ width: `${shownPercent}%` }}
           />
         </div>
 
@@ -91,7 +96,7 @@ export default function TransferProgressList({
             {transferState === 'cancelled' && 'Transfer cancelled.'}
             {transferState === 'error' && 'Transfer interrupted.'}
           </span>
-          <span className="font-semibold text-gray-300">{overall.percent}%</span>
+          <span className="font-semibold text-gray-300">{shownPercent}%</span>
         </div>
       </div>
 
@@ -109,7 +114,7 @@ export default function TransferProgressList({
       {/* Sender Controls */}
       {role === 'sender' && (
         <div className="flex flex-col gap-2.5 sm:flex-row">
-          {(transferState === 'idle' || transferState === 'cancelled' || transferState === 'error') && (
+          {(transferState === 'idle' || transferState === 'cancelled' || transferState === 'error') && hasPending && (
             <Button
               variant="primary"
               className="flex-1 justify-center"
@@ -117,7 +122,18 @@ export default function TransferProgressList({
               onClick={onStartTransfer}
             >
               <Send className="h-4 w-4" />
-              {transferState === 'idle' ? 'Start File Transfer' : 'Restart Transfer'}
+              {completedCount > 0 ? 'Send new files' : transferState === 'idle' ? 'Start File Transfer' : 'Restart Transfer'}
+            </Button>
+          )}
+
+          {canAddFiles && transferState !== 'transferring' && (
+            <Button
+              variant="secondary"
+              className="flex-1 justify-center"
+              onClick={onAddFiles}
+            >
+              <Plus className="h-4 w-4" />
+              Add files on this connection
             </Button>
           )}
 

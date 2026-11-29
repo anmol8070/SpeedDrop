@@ -188,6 +188,16 @@
 }
 
 /* ── File item ──────────────────────────────────────────────────────────────── */
+@keyframes orbit {
+  to { transform: rotate(360deg); }
+}
+.animate-orbit {
+  animation: orbit 1.05s linear infinite;
+}
+.animate-orbit-reverse {
+  animation: orbit 0.7s linear infinite reverse;
+}
+
 .file-item {
   @apply flex items-center gap-3 rounded-xl border border-white/[0.08]
          bg-white/5 p-3 transition-all duration-200

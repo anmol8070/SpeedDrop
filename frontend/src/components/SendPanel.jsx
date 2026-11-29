@@ -25,6 +25,7 @@ export default function SendPanel({ onBack }) {
   const [session, setSession] = useState(null)
   const [socket, setSocket] = useState(null)
   const [connectionStatus, setConnectionStatus] = useState('waiting')
+  const [secondStatus, setSecondStatus] = useState('idle')
   const [statusMessage, setStatusMessage] = useState('')
   const inputRef = useRef(null)
 
@@ -42,14 +43,27 @@ export default function SendPanel({ onBack }) {
       })
     })
 
-    s.on('session:receiver-requested', ({ status }) => {
+    s.on('session:receiver-requested', ({ status, slot }) => {
+      if (slot === 2) {
+        setSecondStatus('pending')
+        return
+      }
       setConnectionStatus(status || 'pending_approval')
       setStatusMessage('')
     })
 
-    s.on('session:status', ({ status, message }) => {
+    s.on('session:status', ({ status, message, slot }) => {
+      if (slot === 2) {
+        if (status === 'connected') setSecondStatus('approved')
+        else if (status === 'rejected' || status === 'waiting') setSecondStatus('idle')
+        return
+      }
       if (status) setConnectionStatus(status)
       if (message) setStatusMessage(message)
+    })
+
+    s.on('session:peer-left', ({ slot }) => {
+      if (slot === 2) setSecondStatus('idle')
     })
 
     s.on('session:expired', ({ message }) => {
@@ -82,7 +96,24 @@ export default function SendPanel({ onBack }) {
     socket,
     otp: session?.otp,
     token: session?.senderToken,
+    slot: 1,
     enabled: Boolean(session && socket && connectionStatus === 'connected'),
+  })
+
+  const {
+    rtcState: secondRtcState,
+    connectionPath: secondConnectionPath,
+    dataChannelState: secondDataChannelState,
+    dataChannel: secondDataChannel,
+    rtcError: secondRtcError,
+    reconnect: reconnectSecond,
+  } = useWebRTC({
+    role: 'sender',
+    socket,
+    otp: session?.otp,
+    token: session?.senderToken,
+    slot: 2,
+    enabled: Boolean(session && socket && secondStatus === 'approved'),
   })
 
   const {
@@ -95,7 +126,10 @@ export default function SendPanel({ onBack }) {
   } = useFileTransfer({
     role: 'sender',
     dataChannel,
-    dataChannelState,
+    dataChannelState: dataChannelState === 'open' || secondDataChannelState === 'open'
+      ? 'open'
+      : dataChannelState,
+    extraChannels: secondDataChannel ? [secondDataChannel] : undefined,
     files,
   })
 
@@ -148,6 +182,7 @@ export default function SendPanel({ onBack }) {
     setErrors([])
     setSession(null)
     setConnectionStatus('waiting')
+    setSecondStatus('idle')
     setStatusMessage('')
     if (inputRef.current) {
       inputRef.current.value = ''
@@ -189,13 +224,15 @@ export default function SendPanel({ onBack }) {
     }
   }
 
-  const handleDecision = (decision) => {
+  const handleDecision = (decision, slot = 1) => {
     if (!socket || !session) return
     socket.emit('sender:decision', {
       otp: session.otp,
       senderToken: session.senderToken,
       decision,
+      slot,
     })
+    if (slot === 2 && decision === 'reject') setSecondStatus('idle')
   }
 
   const totalSize = files.reduce((sum, f) => sum + f.size, 0)
@@ -245,6 +282,29 @@ export default function SendPanel({ onBack }) {
 
         {/* OTP Display View */}
         {session ? (
+          <>
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) handleFilesSelected(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          {errors.length > 0 && (
+            <div
+              role="alert"
+              className="mb-5 rounded-xl border border-red-500/25 bg-red-500/10 p-4 text-sm text-red-300"
+            >
+              <ul className="space-y-1">
+                {errors.map((err, idx) => (
+                  <li key={idx}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <OtpDisplayCard
             session={session}
             connectionStatus={connectionStatus}
@@ -260,10 +320,19 @@ export default function SendPanel({ onBack }) {
             onStartTransfer={startTransfer}
             onCancelTransfer={cancelTransfer}
             onReconnect={reconnect}
-            onApprove={() => handleDecision('approve')}
-            onReject={() => handleDecision('reject')}
+            onApprove={(slot) => handleDecision('approve', slot)}
+            onReject={(slot) => handleDecision('reject', slot)}
             onReset={clearAll}
+            secondStatus={secondStatus}
+            secondRtcState={secondRtcState}
+            secondConnectionPath={secondConnectionPath}
+            secondDataChannelState={secondDataChannelState}
+            secondRtcError={secondRtcError}
+            onSecondReconnect={reconnectSecond}
+            onAddFiles={() => inputRef.current?.click()}
+            canAddFiles={Boolean(session) && !atFileLimit && transferState !== 'transferring'}
           />
+          </>
         ) : (
           <>
             {/* Drop Zone */}
