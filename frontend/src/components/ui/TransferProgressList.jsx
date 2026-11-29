@@ -50,6 +50,8 @@ export default function TransferProgressList({
   const completedCount = fileItems.filter((f) => f.status === 'completed').length
   const readyCount = fileItems.filter((item) => item.status === 'completed' && item.blob).length
   const hasPending = fileItems.some((item) => item.status === 'pending' || item.status === 'cancelled' || item.status === 'error')
+  const activeFile = fileItems.find((item) => item.status === 'transferring')
+  const activeNumber = activeFile ? fileItems.findIndex((item) => item.index === activeFile.index) + 1 : 0
   const shownPercent = transferState === 'completed' ? 100 : overall.percent
   const shownTransferred = transferState === 'completed' ? overall.totalBytes : overall.transferredBytes
 
@@ -89,10 +91,14 @@ export default function TransferProgressList({
           <span>
             {transferState === 'idle' &&
               (role === 'sender'
-                ? 'Ready to send over P2P DataChannel'
-                : 'Waiting for sender to start transfer…')}
+                ? (isOpen
+                  ? 'DataChannel is open. Click Transfer files.'
+                  : 'Waiting for the DataChannel to open.')
+                : 'Waiting for the sender to click Transfer files.')}
             {transferState === 'transferring' &&
-              'Transferring directly via WebRTC (64 KB chunks)…'}
+              (activeFile
+                ? `Sending file ${activeNumber} of ${fileItems.length}, one by one.`
+                : 'Sending files one by one.')}
             {transferState === 'completed' &&
               (role === 'receiver'
                 ? 'All files received. Download all of them, or save any file on its own.'
@@ -115,18 +121,24 @@ export default function TransferProgressList({
         </div>
       )}
 
+      {role === 'sender' && isOpen && transferState === 'idle' && hasPending && (
+        <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-100">
+          DataChannel is open. Click Transfer files.
+          {fileItems.length > 1 ? ' Multiple files are sent one by one.' : ''}
+        </div>
+      )}
+
       {/* Sender Controls */}
       {role === 'sender' && (
         <div className="flex flex-col gap-2.5 sm:flex-row">
-          {(transferState === 'idle' || transferState === 'cancelled' || transferState === 'error') && hasPending && (
+          {isOpen && (transferState === 'idle' || transferState === 'cancelled' || transferState === 'error') && hasPending && (
             <Button
               variant="primary"
               className="flex-1 justify-center"
-              disabled={!isOpen}
               onClick={onStartTransfer}
             >
               <Send className="h-4 w-4" />
-              {completedCount > 0 ? 'Send new files' : transferState === 'idle' ? 'Start File Transfer' : 'Restart Transfer'}
+              {completedCount > 0 ? 'Transfer new files' : 'Transfer files'}
             </Button>
           )}
 
